@@ -1,6 +1,6 @@
 # GuardRail — Architecture, Implementation Plan, Risks and Traceability
 
-**Status:** APPROVED (Prompt 4, 2026-12-13). Phase 1 implemented. Later changes are recorded as decisions.
+**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D112) and the phase records (§16–§27) say how.
 **Baseline:** `docs/REQUIREMENTS.md` v1.6.2, the source of truth. It is not edited; deviations and clarifications are recorded in §12 (Decision log).
 **Phase 0 evidence:** `spikes/README.md` and `spikes/results/*.json` (commit `375cd4b`)
 
@@ -403,22 +403,29 @@ flowchart TB
   E --> LG
 ```
 
-| Threat (§15) | Control in this design | Verifying test |
+| Threat (§15) | Control as implemented | Verifying tests (the full map is in §27) |
 |---|---|---|
-| Untrusted Terraform | parsed only (lark grammar). No `terraform`, no subprocess, no `eval`. Application code never writes upload bytes to disk (see assumption 3 for Starlette spooling) | architecture test: `app/` contains no `subprocess`, `os.system`, `eval(` or `exec(` |
-| Secrets in source | evaluator-level allow-list + global `redaction.scrub()`. The source is held only in a local variable. A log filter drops records containing a known in-flight secret (second layer) | S10, A14 leak tests over caplog, API JSON and all DB rows |
-| `raw_block` leakage | `repr=False`, never serialised, not in snapshot | test: snapshot and results contain no `raw_block` key or source fragment |
-| ReDoS | fixed named patterns; no user regex (`SecretPatternParams` is a `Literal` enum) | L3-style test rejecting a regex parameter |
-| Oversized upload | buffered middleware v2 (spike item 11) + handler re-check | U8 (body never reaches the parser) |
-| Path traversal | the filename is used only for display after sanitising (D7); no filesystem writes of uploads | test with `../../etc/passwd.tf` |
-| Unauthenticated | bound to 127.0.0.1; README warning | — (documented) |
-| Malformed params | registry + strict schemas | L2, L3 |
+| Untrusted Terraform | Parsed only (lark grammar); no `terraform`, subprocess or `eval`; sanitised `ParseFailure` without a chained cause | `test_app_code_never_executes_code_or_spawns_processes`, `test_parse_error_is_sanitised_with_position_only`, `test_U9_parse_error_creates_failed_scan_with_sanitised_message` |
+| Secrets in source | Allow-listed evidence per evaluator, plus the global scrub in the runner (D111), log filter, dashboard allow-list (D106) | `test_S10_end_to_end_upload_leaks_nothing_anywhere`, `test_runner_redacts_output_of_any_evaluator`, `test_results_show_findings_with_remediation_and_only_redacted_evidence` |
+| `raw_block`/source leakage | `repr=False`, memory only, never serialised or snapshotted | `test_raw_block_is_available_in_memory_but_not_a_dataclass_field`, `test_snapshot_never_contains_source_or_raw_block`, `test_S10_log_records_do_not_contain_source_or_secrets` |
+| ReDoS | Named pattern sets only (`Literal` enum) | `test_evaluator_params.py` (pattern-set validation), `test_strict_mode_does_not_coerce_string_booleans` |
+| Oversized upload | Buffered middleware v2 enforces the limit before multipart parsing, plus a handler re-check | `test_U8_one_mib_plus_one_byte_is_rejected_before_multipart_parsing`, `test_oversized_chunked_upload_without_content_length_is_rejected`, `test_lying_small_content_length_does_not_bypass_the_limit` |
+| Path traversal | Display-only sanitised filename (D7); no app temp files; uploads closed in `finally` (D110) | `test_filename_is_sanitised_for_display`, `test_upload_filename_never_reaches_the_filesystem`, `test_handler_closes_every_upload_part_in_finally` |
+| Unauthenticated | Bound to 127.0.0.1 (Makefile, Settings, `.streamlit/config.toml`); README warning | `test_makefile_targets_bind_localhost`, `test_defaults_bind_localhost_and_use_sqlite`, `test_no_run_configuration_binds_beyond_loopback` |
+| Malformed params | Registry plus strict, closed Pydantic schemas | `test_every_request_schema_forbids_unknown_fields`, `test_every_evaluator_parameter_schema_is_strict_and_closed`, `test_every_write_endpoint_rejects_unknown_fields`, L2/L3 |
 
 ## 9. Dashboard/API boundary
 
-- `dashboard/app.py` plus `dashboard/api_client.py` use `httpx` against `API_BASE_URL` (default `http://127.0.0.1:8000`).
-- There are six pages (§14.2). Every number shown (score, coverage, counts) comes from API responses; the dashboard does no scoring.
-- **Architecture test (L10):** walk `dashboard/**/*.py` with `ast` and fail on any `import`/`from` of `sqlalchemy`, `app.models`, `app.core.database`, `app.services` or `sqlite3`. A companion test feeds the checker a synthetic violating module to prove it fires.
+- **Channel:** `dashboard/api_client.py` is the dashboard's only channel. It uses `httpx` against `API_BASE_URL` (default `http://127.0.0.1:8000`).
+- **Screens:** `dashboard/app.py` renders the six screens of §14.2.
+- **No local computation:** `dashboard/views.py` turns API responses into the gauge, chart and tables. Every number shown (score, coverage, counts) comes from the API; the dashboard does no scoring.
+- **Architecture tests (L10, D105):** `ast` walks `dashboard/**/*.py`. A test fails on any import of:
+  - `sqlalchemy` or `sqlite3`;
+  - `app.models`, `app.core.database`, `app.services`;
+  - any module whose path names a session;
+  - anything from the backend package `app`.
+
+  Only `api_client.py` may import an HTTP library. Companion tests prove the checker fires on violations and allows the client's legitimate imports.
 
 ## 10. Dependency-ordered implementation plan (REQUIREMENTS §17)
 
@@ -496,6 +503,7 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D31 | Logging policy has two layers: (1) app code logs metadata only; the unhandled-exception handler logs the exception **type** only; (2) `SensitiveDataFilter` on root handlers suppresses any record (message, args, exception, traceback) containing a value registered with `sensitive_values(...)`. Multi-line values such as the full source are also matched line by line (lines ≥ 8 chars). Values < 4 chars are ignored | Phase 1; REQUIREMENTS §7.2, §15 |
 | D32 | Each `create_app(settings)` instance owns its engine and session factory (`app.state`); `get_db` reads from `request.app.state`. Tests build apps with a `tmp_path` DB; `tests/conftest.py` sets `DATABASE_URL` to a temp dir before any app import; `pytest_sessionfinish` fails the run if `./guardrail.db` changed (L13) | Phase 1; REQUIREMENTS §16.2 isolation |
 | D33 | `make dashboard` runs Streamlit with `--server.headless true` | Phase 1 smoke test: without it, Streamlit blocked on an interactive first-run e-mail prompt |
+| D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 | D35 | `jsonencode({...})` is resolved in the **normaliser** into `JsonEncoded(document)`, not by `iam_wildcard` reading the raw parser string. Evaluators therefore never see raw python-hcl2 output (enforced by `test_evaluators_never_consume_raw_parser_output`: no `hcl2`/`lark`/`app.engine.parser` imports, no `raw_block`, no `__is_block__`) | Phase 2; Prompt 5 "evaluators must never consume raw output" |
 | D36 | Nested blocks normalise to `Block` (a `dict` subclass); attribute-form objects stay plain `dict`. `dynamic "x"` → `attributes["__dynamic__"] = [DynamicBlock("x")]`, at resource level and inside blocks | Phase 2; D16 needs block vs attribute form; spike items 1, 7 |
 | D37 | `count`/`for_each` are removed from `attributes` and represented only by `existence`. Precedence: duplicate address → `unknown` (even with `count = 0`) > `for_each` → `unknown` > `count`. Only a native int counts as literal: `0` excluded, `≥ 1` yes; negative, float, bool, null, quoted or expression → `unknown` | Phase 2; §7.3, D12, D15; conservative |
@@ -571,7 +579,9 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D107 | API errors are shown as `**CODE**: message` from the structured `{"error": {...}}` body only. A non-structured body is never echoed: it is reported as `UNEXPECTED_RESPONSE`. A transport failure is reported as `API_UNREACHABLE`. Both are dashboard-side codes, never sent by the API and not part of the §13 catalogue. A malformed parameters JSON is reported locally before any API call | §13, §14.2 |
 | D108 | Risk gauge: Plotly angular indicator, range 0–100, neutral track with no coloured bands. The bar takes the colour of the highest failed severity, and a text badge beside it names that severity (colour never carries meaning alone). When the score is N/A the gauge is empty and reads "N/A" rather than 0. Outcome counts are a horizontal bar per outcome in fixed order FAIL, INCONCLUSIVE, PASS, NOT_APPLICABLE. Bars use status colours (critical, warning, good, neutral) and carry their name and count | §10, §14.2 |
 | D109 | The dashboard binds to 127.0.0.1 through both `make dashboard` and `.streamlit/config.toml`. It reads `API_BASE_URL` (default http://127.0.0.1:8000). Dashboard tests drive `dashboard/app.py` with Streamlit AppTest against a real uvicorn server on 127.0.0.1 | §14.2, §15 |
-| D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
+| D110 | The upload handler closes its file and **every** file part of the form in a `finally`, on success, on validation and parse errors and on the two-files rejection. It does not rely on the framework's teardown. The uploaded file name is display data only (D7): no filesystem path is ever built from it, and the only buffer is Starlette's anonymous `SpooledTemporaryFile` (assumption 3). The app itself needs no temp file, so §7's "generated temp names" is satisfied by having none | §7 upload rules, §15 path traversal |
+| D111 | Global redaction (`scrub_text`) also masks the value of a secret-named assignment inside free text (`password = "x"`, `api_key: x` → `password = ********`). It uses the same name pattern as evidence keys. Found in the Phase 8 pass: before this, a careless evaluator explanation could carry such a value through the runner. Built-in evaluators never did (their explanations are fixed templates) | §15 global redaction |
+| D112 | The README documents configuration by who actually reads it. `.env` is read only by the API (`DATABASE_URL`, `MAX_UPLOAD_BYTES`). The dashboard reads `API_BASE_URL` from the process environment. Bind host/port are Make variables (`API_HOST`/`API_PORT`, `DASH_HOST`/`DASH_PORT`). `.env.example` names the dashboard bind `DASHBOARD_HOST`/`DASHBOARD_PORT`, and `test_env_example_documents_required_variables` pins that name. It is documentation only and is left unchanged in this docs-only step; the mismatch is reported to the user | §19 README |
 
 ## 13. Traceability — Appendix A
 
@@ -652,19 +662,19 @@ Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{norma
 | L11, L12 | settings seed + `controls.create()` default weight | `tests/integration/test_settings_api.py` |
 | L13 | pytest temp-DB fixture | `tests/integration/test_db_isolation.py` |
 
-## 14. Unresolved questions (need your answer)
+## 14. Questions and their status
 
-| # | Question | Default if unanswered |
+| # | Question | Default / status |
 |---|---|---|
-| Q1 | "Tagle Tag summary" (§2, §19) is undefined. What is it? | Not produced until defined |
-| Q2 | Your step numbering (Steps 2–15) vs §17 phases. Please confirm the mapping. | I follow your step prompts as given |
-| Q3 | D13 and D14 are stricter than Terraform semantics (`null`, `"true"`, `"22"`, `count = "1"` → INCONCLUSIVE). Accept? | Accept (spec: INCONCLUSIVE over PASS) |
-| Q4 | D26 upper bound of 10 MiB for `max_upload_bytes` is my choice. Accept? | Accept |
-| Q5 | Do I keep the 16 KiB multipart framing allowance for the body cap (D4)? | Accept |
+| Q1 | "Tagle Tag summary" (§2, §19) is undefined. What is it? | **Open.** No definition was given, so it has not been produced. It is not claimed in the README |
+| Q2 | Your step numbering (Steps 2–15) vs §17 phases. Please confirm the mapping. | I follow your step prompts as given. Default applied: the plan was approved as a whole (Prompt 4); not answered separately |
+| Q3 | D13 and D14 are stricter than Terraform semantics (`null`, `"true"`, `"22"`, `count = "1"` → INCONCLUSIVE). Accept? | Accept (spec: INCONCLUSIVE over PASS). Default applied: the plan was approved as a whole (Prompt 4); not answered separately |
+| Q4 | D26 upper bound of 10 MiB for `max_upload_bytes` is my choice. Accept? | Accept. Default applied: the plan was approved as a whole (Prompt 4); not answered separately |
+| Q5 | Do I keep the 16 KiB multipart framing allowance for the body cap (D4)? | Accept. Default applied: the plan was approved as a whole (Prompt 4); not answered separately |
 
 ## 15. Explicit assumptions
 
-1. The pinned versions are those installed during the spike (`python-hcl2==8.2.0`, `fastapi==0.168.0`, `starlette==1.10.0`, `python-multipart==0.0.34`, `pydantic==2.14.4`, `uvicorn==0.56.0`, `httpx==0.29.0`). The remaining packages (SQLAlchemy, pydantic-settings, Streamlit, pytest) will be pinned to their latest versions at Phase 1, and the actual versions will be recorded.
+1. The pinned versions are those installed during the spike (`python-hcl2==8.2.0`, `fastapi==0.168.0`, `starlette==1.10.0`, `python-multipart==0.0.34`, `pydantic==2.14.4`, `uvicorn==0.56.0`, `httpx==0.29.0`). The remaining packages were pinned in Phase 1 (§16). plotly 7.2.0 and narwhals 2.31.0 were added in Phase 7 (§26).
 2. Only resource blocks are evaluated. `data`, `module`, `variable`, `locals` and `provider` blocks are ignored by resource controls but are included in the raw-source secret scan.
 3. Application code never writes uploads to disk and needs no temp file (§12). Starlette's `UploadFile` uses a `SpooledTemporaryFile` with a 1 MiB rollover threshold. **Verified in Phase 5** (`test_one_mib_upload_is_not_spooled_to_disk`): a 1 MiB upload does not roll over. **Limitation:** if `MAX_UPLOAD_BYTES` is raised above 1 MiB (up to 10 MiB, D26), Starlette, not application code, spools larger files to an anonymous temporary file that it deletes on close.
 4. "Unrestricted CIDR" is exactly `prefixlen == 0` (§8.2). Wide but non-zero prefixes (e.g. `0.0.0.0/1`) are PASS.
@@ -824,3 +834,39 @@ Fixture secrets are only `AKIAIOSFODNN7EXAMPLE` and `hunter2-fake-insecure`; a t
 - Adding `from sqlalchemy.orm import Session` to `dashboard/app.py` failed L10.
 
 **Live check:** uvicorn and streamlit both listened only on 127.0.0.1, and both health endpoints answered.
+
+## 27. Phase 8 record — security and reliability pass (§15)
+
+Each item was checked against the code and confirmed by named tests. Every test cited below exists in `tests/` and ran in the Phase 8 full-suite run.
+
+| # | Item | Mechanism | Proving tests |
+|---|---|---|---|
+| 1 | Upload size limit before multipart parsing | `app/core/upload_limit.py`: buffered middleware enforces limit + 16 KiB per part before Starlette parses the form. It never trusts `Content-Length`. Handler re-check (D4, D18) | `test_U8_one_mib_plus_one_byte_is_rejected_before_multipart_parsing`, `test_oversized_chunked_upload_without_content_length_is_rejected`, `test_lying_small_content_length_does_not_bypass_the_limit`, `test_handler_recheck_rejects_oversized_data_behind_the_middleware`, `test_middleware_is_scoped_to_post_api_scans` |
+| 2 | Extension and UTF-8 validation | `validate_upload`, in D18 order. `.tf` only, case-insensitive. Strict UTF-8 with a leading BOM stripped | `test_U4_other_extensions_are_rejected`, `test_U5_extension_is_case_insensitive`, `test_U7_utf8_bom_is_accepted_and_stripped`, `test_U7_bom_only_in_the_middle_is_not_stripped`, `test_extension_checked_before_emptiness_and_emptiness_before_encoding` |
+| 3 | Generated temp names, cleanup in `finally` | The app writes no temp file, so none needs a name. The filename is display-only (D7). **Changed in this pass:** uploads are closed in the handler's `finally` (D110) | `test_handler_closes_every_upload_part_in_finally` (direct call, independent of framework teardown), `test_upload_is_closed_in_finally_on_every_handler_path`, `test_every_file_part_is_closed_when_two_files_are_sent`, `test_upload_filename_never_reaches_the_filesystem`, `test_one_mib_upload_is_not_spooled_to_disk`, `test_filename_is_sanitised_for_display` |
+| 4 | Sanitised parser errors | `ParseFailure` carries a position only and is raised outside the `except` (no `__cause__`/`__context__`). FAILED scan with a generic message | `test_parse_error_is_sanitised_with_position_only`, `test_parse_error_does_not_chain_the_parser_exception`, `test_parse_error_traceback_text_contains_no_source`, `test_U9_parse_error_creates_failed_scan_with_sanitised_message`, `test_S10_parse_error_path_leaks_nothing` |
+| 5 | No source or `raw_block` in logs, DB, API or snapshots | Source held in a local variable; `raw_block` `repr=False`, never serialised; log filter | `test_S10_end_to_end_upload_leaks_nothing_anywhere` (caplog, every API body, every DB row), `test_S10_log_records_do_not_contain_source_or_secrets`, `test_snapshot_never_contains_source_or_raw_block`, `test_raw_block_is_available_in_memory_but_not_a_dataclass_field`, `test_internal_error_message_and_log_are_generic`, per-evaluator `test_no_source_text_or_secret_values_appear_in_any_result` |
+| 6 | Global redaction | `run_control` scrubs every result's evidence and explanation. **Changed in this pass:** secret-named assignments in text are masked too (D111). The dashboard re-filters evidence (D106) | `test_runner_redacts_output_of_any_evaluator`, `test_secret_named_assignments_in_text_are_masked`, `test_global_redaction_masks_secret_looking_values_in_any_attribute`, `test_secret_looking_values_are_masked_anywhere`, `test_explanation_text_is_scrubbed`, `test_S10_secret_fails_exist_and_are_masked` |
+| 7 | Localhost binding | Makefile, `Settings` defaults, `.streamlit/config.toml`, dashboard default `API_BASE_URL` | `test_makefile_targets_bind_localhost`, `test_defaults_bind_localhost_and_use_sqlite`, `test_dashboard_is_bound_to_loopback_and_reads_api_base_url`, `test_no_run_configuration_binds_beyond_loopback` (6 files) |
+| 8 | Strict schemas | Every request model has `extra="forbid"`. Every evaluator parameter model is `strict=True, extra="forbid"`, and the registry validates on write and at scan time | `test_every_request_schema_forbids_unknown_fields`, `test_every_evaluator_parameter_schema_is_strict_and_closed`, `test_every_write_endpoint_rejects_unknown_fields` (5 endpoints), `test_unknown_nested_parameter_field_is_rejected`, `test_strict_mode_does_not_coerce_string_booleans`, `test_put_unknown_control_and_unknown_fields` |
+| 9 | Idempotent seed | The seed inserts only missing keys and never overwrites edits or re-adds removed associations | `test_L8_restart_twice_preserves_counts_edits_and_removed_associations`, `test_seed_function_is_idempotent_when_called_repeatedly`, `test_seed_inserts_only_missing_settings_keys` |
+
+**Changes made by the pass** (commit "chore(security): complete hardening pass with verifying tests"):
+- `app/api/routes/scans.py`: close uploads in `finally` (D110).
+- `app/engine/redaction.py`: mask secret-named assignments in text (D111).
+- New `tests/integration/test_security_hardening.py`, and new cases in `tests/unit/test_redaction.py`.
+
+**Gap found:** `test_runner_redacts_output_of_any_evaluator` failed on the first run. A deliberately leaky evaluator's explanation `password = "hunter2-fake-leak"` passed through the runner unmasked. No built-in evaluator produced such text, so no stored data was affected. D111 fixes it.
+
+**Sensitivity checks** (each reverted):
+- Removing the masking line failed 5 tests.
+- Removing the `finally` close failed the 3 direct-call tests.
+- The HTTP-level close tests alone did **not** fail, because FastAPI also closes uploads in its teardown. This is why the direct-call test exists.
+
+**Documentation:** `README.md` was written to §19 (D112). This document was finalised: decision log D1–D112 in numeric order, §8 and §9 updated to the implemented state, and §14 question status recorded.
+
+**Not yet done**, because it belongs to later steps:
+- screenshots (demo step);
+- the GitHub Actions run (first push at Step 15);
+- the presentation;
+- the "Tagle Tag summary" (Q1 is still undefined).
