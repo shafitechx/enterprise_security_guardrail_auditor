@@ -5,11 +5,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.routes import health
+from app.api.routes import controls, health, policies, scans, settings as settings_routes
 from app.core.config import Settings, get_settings
 from app.core.database import init_db, make_engine, make_session_factory
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
+from app.seed.run import seed_database
 from app.version import APP_VERSION
 
 
@@ -21,7 +22,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        init_db(engine)  # create_all (no Alembic in P0); seeding is added in Phase 3
+        init_db(engine)  # create_all (no Alembic in P0)
+        with session_factory() as session:
+            seed_database(session)  # idempotent: inserts missing controls/policies/settings only
         yield
         engine.dispose()
 
@@ -36,6 +39,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = session_factory
     register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(controls.router)
+    app.include_router(policies.router)
+    app.include_router(scans.router)
+    app.include_router(settings_routes.router)
     return app
 
 

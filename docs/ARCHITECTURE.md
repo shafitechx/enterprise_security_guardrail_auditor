@@ -502,6 +502,14 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D38 | `Resource.attributes` and `raw_block` are excluded from `repr`/`str`; `raw_block` is not a dataclass field (absent from `asdict`); `Resource` refuses `pickle` and `deepcopy`; `Unresolved` has only `reason` and `ref`; `JsonEncoded` hides its document from `repr`. `ParsedDocument`/`NormalizedDocument` hold no source text | Phase 2; found by a failing test: the first draft's `repr` exposed literal attribute values |
 | D39 | Any string the parser returns that is neither quoted nor `${…}` → `Unresolved("unsupported")`. A quoted string containing `${` or `%{` before **or** after unescaping (`$${`, `\u0024{`) → `Unresolved("interpolation")` | Phase 2; conservative |
 | D40 | `line` comes only from `ParsedDocument.resource_lines` (lark tree `meta.line`); a resource not in that map, or duplicated, has `line = None`. Nothing is inferred from text | Phase 2; Prompt 5 |
+| D41 | ARCHIVED (controls and policies) is terminal for **status** only. Other editable fields (name, description, weight, remediation) remain editable because archived controls are never evaluated. Sending the unchanged status `ARCHIVED` is a no-op | Phase 3; §5 is silent on non-status edits |
+| D42 | Control `PUT` check order: unregistered `evaluator_type` → `UNKNOWN_EVALUATOR` (L2) **before** the immutable-field check → `IMMUTABLE_FIELD` (L1). Immutable fields (`control_key`, `evaluator_type`, `resource_types`, `policy_key`) are accepted when sent unchanged | Phase 3; L1/L2 overlap |
+| D43 | Create accepts status `ACTIVE`/`INACTIVE` only (anything else → `VALIDATION_ERROR`). `policy_key` uses the same pattern as `control_key` (`^[A-Z0-9-]{3,64}$`) | Phase 3; §5/§6 |
+| D44 | `resource_types` rules: no duplicates; `secret_pattern` requires exactly `["*"]`; other evaluators may not use `"*"` (→ `VALIDATION_ERROR`). Types named in parameters (`anchor_type`, companion `type`, `policy_attributes` keys) must appear in `resource_types` (→ `INVALID_PARAMETERS`) | Phase 3; §5 |
+| D45 | Parameter schemas are `strict` (no coercion: `"22"` is not a port, `"true"` stays a string) and `extra="forbid"`. Error messages list locations and error types only | Phase 3; §7.1, §15 |
+| D46 | `persist_completed_scan(session, scan, results, findings)` takes `(ControlResult, Finding)` pairs and sets `control_result_id` explicitly, so a duplicate reaches the DB UNIQUE constraint instead of being silently detached by the ORM's one-to-one relationship. The invariant runs after the final flush and before commit; `ScanIntegrityError` → rollback → 500 `INTERNAL_ERROR` | Phase 3; §13.2 |
+| D47 | Policy `control_ids`: de-duplicated, order kept; `null` or `[]` → `POLICY_EMPTY`; an unknown id → 404 `NOT_FOUND` | Phase 3; §6 |
+| D48 | Scan **read** routes (`GET /api/scans`, `/{id}`, `/{id}/findings`) are implemented in Phase 3 over the persistence layer; `POST /api/scans` arrives with the pipeline in Phase 5. The 7 upload/scan error codes are triggered in Phase 5; `test_error_catalogue.py` pins that list | Phase 3 |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -621,3 +629,15 @@ Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{norma
 **Implemented:** `app/engine/normalizer.py` (`Resource`, `Unresolved`, `DynamicBlock`, `JsonEncoded`, `Block`, `NormalizedDocument`, `normalize`, `normalize_value`), `parser.parse_value_expression` (sanitised `tmp = <expr>` re-parse), the `app/engine/evaluators/` package placeholder, and the architecture test barring raw parser output from evaluators.
 
 **Contract samples:** `tests/fixtures/parser_contract/` holds copies of all 15 spike inputs. `tests/unit/test_normalizer.py` has one contract test per sample plus a guard test that fails if a sample is added without one.
+
+## 18. Phase 3 record
+
+**Implemented:**
+- `app/models` (7 tables; CHECK constraints on severity, status, outcome and weight; `findings.control_result_id` UNIQUE NOT NULL; foreign keys enforced)
+- `app/schemas/{api,evaluator_params}.py`, `app/engine/registry.py` (an explicit `MappingProxyType`)
+- `app/seed/{data,run}.py`
+- `app/services/{controls,policies,settings,scan_persistence}.py`
+- Routes for controls, policies, settings and scan history
+- Seeding runs in the lifespan after `create_all`
+
+**Invariant verified by mutation:** with `assert_finding_invariant` replaced by `pass`, four tests failed: the mandatory FAIL-without-Finding test, finding-on-non-FAIL, partial-violation rollback, and the API-level `INTERNAL_ERROR`. The duplicate-Finding test still passed, as expected, because the database UNIQUE constraint rejects it on its own. The check was then restored.

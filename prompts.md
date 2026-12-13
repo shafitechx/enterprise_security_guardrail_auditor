@@ -79,3 +79,13 @@ Begin Phase 2. Implement the normalised Resource model and the explicit Unresolv
 
 Git: when the full suite passes, commit with the message "feat(engine): add normalised resource model and parser contract tests". Show me git log --oneline.
 ```
+
+---
+
+## Prompt 6 — logged at 2026-12-13T18:50:40Z
+
+```text
+Begin Phase 3. Implement the SQLAlchemy models, Pydantic v2 schemas, idempotent seed logic, control and policy services, and the FastAPI routes in §14.1. Seed exactly the 10 controls with the exact parameters in §11.2 and the 3 policies in §6; seed policy-control associations only when a policy is first inserted. Enforce immutable fields, the status transitions in §5, the policy rules in §6, and the full error-code catalogue in §14.1 with exception handlers so FastAPI's default {"detail": ...} shape never appears. Add the unique constraint on Finding.control_result_id now. Remember this enforces at-most-one only: implement the pre-commit invariant that every FAIL ControlResult has exactly one Finding and every non-FAIL ControlResult has none; reject and roll back the entire scan transaction if violated. Add the mandatory test that attempts to commit a FAIL result without a Finding and proves rollback, alongside the duplicate-Finding test. Add tests for idempotent seeding (including preserved edits and removed associations), lifecycle and status transitions, policy validation, every error code you can trigger at this phase, and the Appendix A L-rows. Do not build the dashboard. Run the full suite and show the actual output.
+
+Git: when the full suite passes, commit with the message "feat(api): add data model, seed data, control and policy API, and error catalogue". Show me git log --oneline.
+```
