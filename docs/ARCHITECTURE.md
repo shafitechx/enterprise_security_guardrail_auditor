@@ -1,0 +1,592 @@
+# GuardRail — Architecture, Implementation Plan, Risks and Traceability
+
+**Status:** PROPOSED, awaiting approval (implementation gate, REQUIREMENTS §23.2)
+**Baseline:** `docs/REQUIREMENTS.md` v1.6.2, the source of truth. It is not edited; deviations and clarifications are recorded in §12 (Decision log).
+**Phase 0 evidence:** `spikes/README.md` and `spikes/results/*.json` (commit `375cd4b`)
+
+> Nothing in this document is a test result. Statements about python-hcl2 behaviour cite the recorded spike output. Everything else is design intent.
+
+---
+
+## 1. Component boundaries
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[Streamlit dashboard\ndashboard/app.py\n127.0.0.1:8501]
+    SW[Swagger UI /docs]
+  end
+  subgraph API["FastAPI app (127.0.0.1:8000)"]
+    MW[UploadLimitMiddleware\nbounded buffer + per-part size\nPOST /api/scans only]
+    RT[Routes\nhealth · controls · policies · scans · settings]
+    EH[Exception handlers\nsingle error shape]
+    SV[Services\ncontrols · policies · settings · scans · risk · snapshot]
+  end
+  subgraph ENG["Engine (pure: no DB, no FastAPI, no logging of input)"]
+    PA[parser.py\npython-hcl2 8.2.0 wrapper\nsanitised errors + line map]
+    NO[normalizer.py\nResource · Unresolved · DynamicBlock]
+    RG[registry.py\nexplicit dict]
+    EV[evaluators/*\n5 evaluators]
+    AG[aggregation.py]
+    RS[risk.py]
+    RD[redaction.py]
+  end
+  DB[(SQLite\nguardrail.db)]
+
+  UI -- "HTTP JSON only (API_BASE_URL)" --> MW
+  SW --> MW
+  MW --> RT --> SV
+  RT -.errors.-> EH
+  SV --> PA --> NO --> EV
+  RG --> EV
+  EV --> RD
+  SV --> AG --> RS
+  SV <--> DB
+```
+
+| Component | Owns | Must not |
+|---|---|---|
+| `app/core/` | config (`pydantic-settings`), SQLAlchemy engine/session, error types and handlers, logging config, upload middleware | contain business rules |
+| `app/api/routes/` | HTTP shapes, Pydantic request/response models, dependency injection | contain SQL or evaluation logic |
+| `app/services/` | transactions, lifecycle rules, seeding, the scan pipeline, snapshot, persistence invariant | parse HCL itself |
+| `app/engine/` | parse → normalise → evaluate → aggregate → score; redaction | import SQLAlchemy, FastAPI or `app.models`; log or raise with source text |
+| `app/models/` | SQLAlchemy ORM tables | — |
+| `app/schemas/` | API schemas and evaluator parameter schemas (shared by API and engine) | — |
+| `app/seed/` | the 10 controls, 3 policies and settings defaults as Python data | — |
+| `dashboard/` | Streamlit UI over HTTP | import `sqlalchemy`, `app.models`, `app.core.database` or any session module (architecture test L10) |
+
+## 2. Data flow — `POST /api/scans`
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant M as UploadLimitMiddleware
+  participant R as scans route
+  participant S as ScanService
+  participant E as Engine
+  participant D as SQLite
+  C->>M: multipart (file, policy_id)
+  M->>M: buffer ≤ limit+16KiB, measure each part (python-multipart)
+  alt any part > limit or body > limit+16KiB
+    M-->>C: 422 FILE_TOO_LARGE (app never invoked)
+  end
+  M->>R: replay buffered body
+  R->>S: validate(policy_id, filename, bytes)
+  S->>D: load policy + controls
+  Note over S: 404 NOT_FOUND → POLICY_NOT_ACTIVE → POLICY_NO_ACTIVE_CONTROLS → INVALID_EXTENSION → EMPTY_FILE → FILE_TOO_LARGE (re-check) → INVALID_ENCODING. No scan row is created.
+  S->>E: parse(text)
+  alt parse error
+    S->>D: tx: Scan(status=FAILED, error_code=PARSE_ERROR, snapshot)
+    S-->>C: 422 PARSE_ERROR {scan_id}
+  end
+  S->>E: normalise → evaluate ACTIVE controls → aggregate → risk
+  S->>D: ONE tx: Scan(COMPLETED) + ControlResults + Findings → invariant check → commit (rollback on violation)
+  S-->>C: 201 summary
+```
+
+The source text lives in one local variable of `ScanService.run()` and inside the engine call. It is passed by value, never assigned to an object attribute that outlives the request, and never put into an exception or log record.
+
+## 3. Normalised model (engine boundary)
+
+Built from the Phase 0 observations (spike items 1–10).
+
+```python
+# app/engine/normalizer.py
+@dataclass(frozen=True)
+class Unresolved:
+    reason: str        # "reference" | "interpolation" | "expression" | "null" | "dynamic_block" | "unsupported"
+    ref: tuple[str, str, str] | None = None   # only for an exact "${<type>.<name>.<attr>}" resource reference
+    # The original expression text is deliberately NOT stored (it may contain secrets).
+
+@dataclass(frozen=True)
+class DynamicBlock:
+    name: str          # e.g. "ingress"; content is never expanded
+
+@dataclass
+class Resource:
+    type: str                     # quotes stripped: "aws_s3_bucket"
+    name: str                     # "logs"
+    address: str                  # "aws_s3_bucket.logs"
+    attributes: dict[str, Any]    # normalised values (rules below); nested blocks → list[dict]
+    raw_block: dict               # parser output, in memory only, excluded from repr/serialisation
+    line: int | None              # from the parses_to_tree pass; None if not uniquely mapped
+    existence: Literal["yes", "unknown"]
+    existence_reason: str | None  # "count_non_literal" | "for_each" | "duplicate_address"
+```
+
+`raw_block` is declared with `field(repr=False)`. `Resource` has no `to_dict`, and evidence builders never receive a `Resource`.
+
+**Normalisation rules** (each covered by a parser contract test; the spike row is in brackets):
+
+| Parser value | Normalised |
+|---|---|
+| `bool`, `int`, `float` | unchanged [12] |
+| `None` (`null`) | `Unresolved("null")` [12] (D13) |
+| unquoted string beginning `${` and ending `}` | `Unresolved("reference", ref=(t,n,a))` if it matches `^\$\{([a-z0-9_]+)\.([A-Za-z0-9_-]+)\.([a-z_]+)\}$` and the type is not `var`, `local`, `data` or `module`; otherwise `Unresolved("reference"|"expression")` [3, 4] |
+| `${jsonencode(...)}` | special-cased by `iam_wildcard` only (see §4.3), otherwise `Unresolved("expression")` [5] |
+| quoted string `"..."` | strip the outer quotes → `process_escape_sequences` → if the content contains `${` or `%{` → `Unresolved("interpolation")`, else `str` [3b, 6, 12] |
+| list | element-wise [2] |
+| dict with `__is_block__` | block: drop `__is_block__` and `__comments__`, recurse [1] |
+| dict without `__is_block__` | object: quoted keys stripped, recurse [12] |
+| key `dynamic` | each entry → `DynamicBlock(name)` stored under `attributes["__dynamic__"]` [7] |
+| `count` | int `0` → resource dropped; int ≥ 1 → `existence="yes"`; anything else (including the quoted `"1"`) → `existence="unknown"` [8] (D12) |
+| `for_each` present (any value) | `existence="unknown"` [9] |
+| duplicate address in a file | every copy gets `existence="unknown"`, reason `duplicate_address` (D15) |
+
+Parser call: `hcl2.loads(text, serialization_options=SerializationOptions(with_comments=False, preserve_heredocs=False))`, plus `hcl2.parses_to_tree(text)` for line numbers (spike item 10: `with_meta` is a no-op in 8.2.0).
+
+**Existence handling** is done once, in `evaluators/base.py`. Before calling an evaluator, every in-scope resource with `existence="unknown"` produces INCONCLUSIVE with the reason as its message, and it is not passed on to the evaluator. For `related_resource`, unknown-existence **companions** follow §8.5 instead (§4.5 below).
+
+## 4. Evaluator registry and parameter schemas
+
+```python
+# app/engine/registry.py
+REGISTRY: Final[Mapping[str, EvaluatorSpec]] = MappingProxyType({
+    "attribute_match":  EvaluatorSpec(AttributeMatchParams,  attribute_match.evaluate),
+    "network_exposure": EvaluatorSpec(NetworkExposureParams, network_exposure.evaluate),
+    "iam_wildcard":     EvaluatorSpec(IamWildcardParams,     iam_wildcard.evaluate),
+    "secret_pattern":   EvaluatorSpec(SecretPatternParams,   secret_pattern.evaluate),
+    "related_resource": EvaluatorSpec(RelatedResourceParams, related_resource.evaluate),
+})
+def evaluate(params: BaseModel, resources: list[Resource], ctx: ScanContext) -> list[ResultRecord]
+```
+
+- `ScanContext` holds the sanitised filename and, for `secret_pattern` only, the in-memory source text.
+- `ResultRecord(resource_address, outcome, evidence: dict, explanation: str, source_location: str | None)`.
+- **Validation is shared:** the API (`POST`/`PUT /api/controls`) and the engine loader both call `REGISTRY[evaluator_type].params.model_validate(parameters_json)`. An unknown name gives `UNKNOWN_EVALUATOR`; a `ValidationError` gives `INVALID_PARAMETERS`. All parameter models use `ConfigDict(extra="forbid", strict=True)`.
+
+### 4.1 Parameter schemas (Pydantic v2; §11.2 field names kept verbatim, D9)
+
+```python
+OnMissing = Literal["PASS", "FAIL"]
+
+class FailWhen(BaseModel):
+    operator: Literal["equals", "not_equals", "in", "not_in"]
+    value: bool | int | float | str | list[bool | int | float | str]   # list required for in/not_in
+class AttributeMatchParams(BaseModel):
+    attribute: constr(pattern=r"^[a-z0-9_]{1,64}$")
+    fail_when: FailWhen
+    on_missing: OnMissing
+    quantifier: Literal["any", "all"] = "any"
+
+class NetworkExposureParams(BaseModel):
+    port: conint(ge=0, le=65535)
+    protocols: conlist(constr(pattern=r"^(-1|[a-z0-9]{1,16})$"), min_length=1)   # lower-cased on validation
+
+class IamWildcardParams(BaseModel):
+    policy_attributes: dict[constr(pattern=r"^aws_iam_[a-z_]+$"), constr(pattern=r"^[a-z_]+$")]
+
+class SecretPatternParams(BaseModel):
+    pattern_sets: conlist(Literal["aws_access_key", "generic_password_assignment", "private_key_block"], min_length=1)
+
+class ValueInFails(BaseModel):  kind: Literal["value_in_fails"]; attribute: str; values: conlist(str, min_length=1)
+class AllTrue(BaseModel):       kind: Literal["all_true"];       attributes: conlist(str, min_length=1)
+class Present(BaseModel):       kind: Literal["present"];        block: str | None = None   # block required for inline
+InlineCheck    = Annotated[ValueInFails | AllTrue | Present, Field(discriminator="kind")]
+class CompanionCheck(...): type: constr(pattern=r"^aws_[a-z0-9_]+$") + the same discriminated kinds
+class RelatedResourceParams(BaseModel):
+    anchor_type: constr(pattern=r"^aws_[a-z0-9_]+$")
+    inline: InlineCheck | None
+    companions: list[CompanionCheck]
+    on_missing: OnMissing
+```
+
+Cross-field validators: `in`/`not_in` require a list value; `present` inline requires `block`. The control's `resource_types` must contain `anchor_type` and every companion `type` (checked at control create).
+
+### 4.2 Per-evaluator decision summary
+
+| Evaluator | Decides | Evidence (allow-listed `TypedDict`) |
+|---|---|---|
+| `attribute_match` | literal compare (no type coercion, D14); `Unresolved` → INCONCLUSIVE; absent → `on_missing`; lists use `quantifier` | `{attribute, observed_value}`; the value is masked if the attribute name matches the secret-name list (D20) or the value is not a scalar/list of scalars |
+| `network_exposure` | per ingress entry: protocol (case-insensitive string compare; `6` → `"6"`), port overlap (skipped for `-1`), CIDR via `ipaddress.ip_network(strict=False).prefixlen == 0`; missing or unresolved protocol, port or CIDR → entry INCONCLUSIVE (D22); invalid CIDR → entry INCONCLUSIVE; `DynamicBlock("ingress")` → INCONCLUSIVE; attribute-form non-empty `ingress = [...]` → INCONCLUSIVE (D16); `aws_security_group_rule` and `aws_vpc_security_group_ingress_rule` → INCONCLUSIVE "unsupported rule resource; not analysed"; within-resource precedence §7.5 | `{ingress_index, from_port, to_port, protocol, cidr}` (the offending CIDR only) |
+| `iam_wildcard` | §4.3 | `{statement_index, effect, action, resource}`, where action and resource contain only `"*"` |
+| `secret_pattern` | §4.4 | `{pattern_set, line, masked_value}` |
+| `related_resource` | §4.5 | `{anchor, declarations: [{source: "inline"\|companion address, kind, attribute, outcome, observed_value?}]}`; observed values only from the configured `values` list or a bool |
+
+### 4.3 `iam_wildcard` document extraction
+
+1. **Resource type:** `aws_iam_role` with an `inline_policy` block → INCONCLUSIVE "inline role policy not analysed". Without one, no result. Other types use `policy_attributes[type]`.
+2. **Attribute absent** → INCONCLUSIVE (§8.3).
+3. **Attribute value:**
+   - `str`: `json.loads`; on failure → INCONCLUSIVE (I11). Heredocs arrive here as plain strings (D10).
+   - `Unresolved("interpolation")` → INCONCLUSIVE (I10).
+   - Raw parser value exactly `${jsonencode(<inner>)}` → re-parse `hcl2.loads("tmp = " + inner)`; it must give a dict, which is normalised recursively with the same rules → document; any error → INCONCLUSIVE (I13 uses the proven object form).
+   - Anything else (`data.*.json`, `file()`, `templatefile()`) → INCONCLUSIVE (I9).
+4. **Document:** `Statement` as an object or a list.
+   - For each statement: `Effect` missing → INCONCLUSIVE (I12); `Effect` `Unresolved` → INCONCLUSIVE.
+   - `Deny` → PASS for that statement.
+   - `Allow` with `NotAction`/`NotResource` → INCONCLUSIVE (I8).
+   - `Allow` without `Action` or `Resource` → INCONCLUSIVE.
+   - `Allow`: FAIL if `"*"` is in the Action values **and** `"*"` is in the Resource values (exact equality, string or list). Else, if any Action or Resource element is `Unresolved`, INCONCLUSIVE. Else PASS.
+5. **Combine statements** with §7.5 precedence.
+
+### 4.4 `secret_pattern`
+
+Named, fixed, linear-time regexes compiled at import (no nested quantifiers). The source is scanned line by line, including comment lines.
+
+| Set | Pattern | Masking |
+|---|---|---|
+| `aws_access_key` | `\b(AKIA\|ASIA)[A-Z0-9]{16}\b` | first 4 characters kept, the rest `*` → `AKIA****************` |
+| `generic_password_assignment` | `\b(?:[A-Za-z0-9_]*_)?(password\|passwd\|secret\|token\|api_key\|apikey)\s*=\s*"([^"\\$]\|\\.)+"` (case-insensitive), then the captured value must be non-empty and must not contain `${` | `********` |
+| `private_key_block` | `-----BEGIN (?:RSA \|EC \|DSA \|OPENSSH \|ENCRYPTED )?PRIVATE KEY-----` | `********` |
+
+- Unquoted references (`var.x`, `random_password.x.result`) never match, because the pattern requires a quoted literal.
+- Each match gives FAIL at `resource_address = "<sanitised-filename>:<line>"` and `source_location = "<line>"`. Several matches on one line give separate results (S8).
+- No match gives one PASS at `"<filename>"` with the §8.4 caveat.
+- These patterns are design intent. Their exact behaviour against S1–S10 is pinned by tests, not assumed.
+
+### 4.5 `related_resource` anchor/companion algorithm
+
+```text
+anchors    = [r for r in resources if r.type == anchor_type]            # existence handled by base (§3)
+if no anchors in file (incl. unknown-existence anchors): → [] → aggregate NOT_APPLICABLE   (B14)
+
+for each companion spec C (type T):
+  for each resource c of type T (present in file, existence yes or unknown):
+     b = c.attributes.get("bucket")
+     if b is Unresolved with ref (aws_s3_bucket, name, id|bucket) and an anchor with that name exists:
+          match c → that anchor                                         (B2, B3)
+     elif b is Unresolved with ref to aws_s3_bucket.<name> not in file:
+          ignore c                                                       (B12)
+     elif b is str (literal):
+          anchors with literal bucket == b → match c → that anchor       (B6)
+          none → "orphan literal companion" of type T
+     else (Unresolved without a usable ref, e.g. var.name / interpolation):
+          "unresolved companion" of type T                               (B8)
+     if c.existence == unknown:
+          if matched → anchor gets flag UNKNOWN_COMPANION                (B13)
+          else       → treated as "unresolved companion" of type T
+
+for each anchor A:
+  decls = []
+  if inline configured and declared on A (attribute present / block present):
+       decls.append(check(inline, A.attributes))                         (B15, B19, B20)
+  for each companion spec C:
+       m = matched companions of type C.type for A (existence yes)
+       if len(m) > 1 → decls.append(INCONCLUSIVE "conflicting configuration")   (B7)
+       elif len(m) == 1 → decls.append(check(C, m[0].attributes))
+  if decls == [] and no UNKNOWN_COMPANION:
+       r = on_missing                                                    (B1, B16, B22, B10)
+  else:
+       r = precedence(decls ∪ {INCONCLUSIVE if UNKNOWN_COMPANION})        (§7.5)
+  # file-wide uncertainty
+  if r != FAIL:
+       if any "unresolved companion" of any configured companion type → INCONCLUSIVE
+              "unresolved companion of type <T> may apply"               (B8; B9 keeps FAIL)
+       elif A has no literal bucket name and an "orphan literal companion" of a configured type exists
+              → INCONCLUSIVE "companion with literal name may belong to this bucket"   (B11)
+  emit r for A
+```
+
+**Check kinds** (§8.5):
+- `value_in_fails`: attribute missing inside an existing companion → INCONCLUSIVE (B18). Literal in values → FAIL. Other literal → PASS. Unresolved → INCONCLUSIVE.
+- `all_true`: any flag `False` or missing → FAIL (B3, B4). Else any `Unresolved` → INCONCLUSIVE (B5). Else PASS. FAIL dominates within the companion per §7.5.
+- `present`: a declaration exists → PASS.
+
+Companions never produce results of their own. "Missing companion" (`decls` has no companion entry) and "missing attribute inside a companion" (a companion entry exists and is evaluated by its kind) are separate code paths with separate tests.
+
+## 5. API contracts and error handling
+
+Base path `/api`, JSON. Pydantic v2 models for every request and response. `/docs` (Swagger) is enabled. Bound to `127.0.0.1`.
+
+| Method / path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /health` | — | 200 `{status:"ok", version, hcl2_version}` | — |
+| `GET /api/controls` | query `name` (case-insensitive substring), `evaluator_type`, `severity`, `status` | 200 `[ControlOut]` | VALIDATION_ERROR |
+| `POST /api/controls` | `ControlCreate` (`risk_weight` optional → the severity default from settings) | 201 `ControlOut` | VALIDATION_ERROR, UNKNOWN_EVALUATOR, INVALID_PARAMETERS |
+| `GET /api/controls/{id}` | — | 200 `ControlOut` | NOT_FOUND |
+| `PUT /api/controls/{id}` | `ControlUpdate` (all fields optional; immutable fields accepted only if unchanged) | 200 | NOT_FOUND, IMMUTABLE_FIELD, UNKNOWN_EVALUATOR, INVALID_PARAMETERS, INVALID_STATUS_TRANSITION |
+| `POST /api/controls/{id}/archive` | — | 200 (idempotent on an already-archived control) | NOT_FOUND |
+| `GET /api/policies` | — | 200 `[PolicyOut]` (with control keys) | — |
+| `POST /api/policies` | `PolicyCreate {policy_key, name, description, status, control_ids[]}` | 201 | VALIDATION_ERROR, POLICY_EMPTY, CONTROL_ARCHIVED, NOT_FOUND (unknown control id) |
+| `GET /api/policies/{id}` | — | 200 `PolicyOut` with full control objects | NOT_FOUND |
+| `PUT /api/policies/{id}` | `PolicyUpdate` (`control_ids` is a full replacement, D21) | 200 | NOT_FOUND, IMMUTABLE_FIELD, POLICY_EMPTY, CONTROL_ARCHIVED, INVALID_STATUS_TRANSITION |
+| `POST /api/scans` | multipart `file`, `policy_id` | 201 `ScanSummary` | see §2 order; PARSE_ERROR adds `scan_id` |
+| `GET /api/scans` | — | 200 `[ScanListItem]`, newest first | — |
+| `GET /api/scans/{id}` | — | 200 `ScanDetail {summary, aggregates[], results[], skipped[], snapshot}` | NOT_FOUND |
+| `GET /api/scans/{id}/findings` | — | 200 `[FindingOut]` | NOT_FOUND |
+| `GET /api/settings` | — | 200 `{severity_weights, max_upload_bytes, effective_max_upload_bytes, max_upload_bytes_source}` | — |
+| `PUT /api/settings` | partial `{severity_weights?, max_upload_bytes?}` | 200 | VALIDATION_ERROR |
+
+`ScanSummary`: `{scan_id, status, policy_key, filename, sha256, byte_size, risk_score (float|null), risk_score_display (int|"N/A"), numerator, denominator, highest_failed_severity ("CRITICAL"…|"None"), outcome_counts {PASS,FAIL,INCONCLUSIVE,NOT_APPLICABLE}, skipped_count, coverage {conclusive, applicable, display}, affected_resources_by_control, created_at, completed_at}`.
+
+**Error handlers** (`app/core/errors.py`):
+- `AppError(code, http_status, message, extra)` → `{"error": {"code", "message", **extra}}`.
+- `RequestValidationError` → 422 `VALIDATION_ERROR`, with the message built from field locations only (no input values echoed).
+- Starlette `HTTPException` (404 routes, 405) → `NOT_FOUND` or `VALIDATION_ERROR` shape.
+- `Exception` → 500 `INTERNAL_ERROR` `"An unexpected error occurred."`; it is logged with the exception type only. No `exc_info` is logged for engine paths.
+- A test asserts that no response body anywhere contains the key `"detail"` or `"Traceback"`.
+
+## 6. Persistence model
+
+SQLAlchemy 2.0 declarative. `PRAGMA foreign_keys=ON` is set on every connection through an event listener. `check_same_thread=False`. `create_all` at startup.
+
+| Table | Columns (key constraints) |
+|---|---|
+| `security_controls` | id PK, control_key UNIQUE NOT NULL, name, description, resource_types JSON, evaluator_type, parameters_json JSON, severity, risk_weight FLOAT CHECK > 0, remediation, status, created_at, updated_at |
+| `policies` | id PK, policy_key UNIQUE, name, description, status, created_at, updated_at |
+| `policy_controls` | policy_id FK, control_id FK, PK(policy_id, control_id) |
+| `scans` | id PK, policy_id FK, filename, sha256, byte_size, status (COMPLETED/FAILED), error_code NULL, created_at, completed_at, risk_score FLOAT NULL, summary_json JSON, snapshot_json JSON |
+| `control_results` | id PK, scan_id FK NOT NULL (index), control_key, resource_address, outcome CHECK IN (PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE), severity, weight_used, evidence_json, explanation, source_location NULL, evaluated_at |
+| `findings` | id PK, **control_result_id FK NOT NULL UNIQUE**, title, description, severity, weight_used, remediation, status DEFAULT 'OPEN' |
+| `system_settings` | key PK, value JSON |
+
+- **Resource-level rows:** PASS/FAIL/INCONCLUSIVE results are `control_results` rows. Aggregates, NOT_APPLICABLE controls and skipped controls live in `summary_json.aggregates[]` and `summary_json.skipped[]` (D3). They are derived by `aggregation.aggregate(results, evaluated_control_keys)`, a pure function. `GET /api/scans/{id}` recomputes aggregates from the rows and returns the stored summary, and a test asserts the two agree.
+- **Atomic write and invariant** (`services/scans.py`):
+
+```python
+def persist_completed_scan(session, scan: Scan, results: list[ControlResult], findings_by_result: dict) -> None:
+    with session.begin():                          # one transaction
+        session.add(scan); session.flush()
+        for r in results: r.scan_id = scan.id; session.add(r)
+        session.flush()
+        for r in results:
+            if r.outcome == "FAIL": session.add(build_finding(r))   # same tx
+        session.flush()                            # UNIQUE(control_result_id) enforces ≤ 1
+        assert_finding_invariant(session, scan.id) # enforces = 1 for FAIL, 0 for non-FAIL
+    # leaving the block commits; any exception rolls back everything (scan row included)
+
+def assert_finding_invariant(session, scan_id):
+    fail_ids     = {ids of control_results where scan_id and outcome == FAIL}
+    non_fail_ids = {ids of control_results where scan_id and outcome != FAIL}
+    finding_ids  = Counter(control_result_id of findings joined to this scan)
+    if set(finding_ids) != fail_ids or any(v != 1 for v in finding_ids.values()) or (set(finding_ids) & non_fail_ids):
+        raise ScanIntegrityError()                 # → rollback → 500 INTERNAL_ERROR
+```
+
+Mandatory tests call `persist_completed_scan` directly with three forged inputs: a FAIL result with no finding, a finding on a PASS result, and a duplicate finding. Each must leave **zero** rows in `scans`, `control_results` and `findings`.
+
+## 7. Snapshot structure (`scans.snapshot_json`, immutable)
+
+```json
+{
+  "schema_version": "1",
+  "app": {"version": "1.0.0", "git_commit": "<short sha or null>", "python_hcl2": "8.2.0", "normalizer_schema": "1", "evaluator_schema": "1"},
+  "source": {"filename": "main.tf", "sha256": "…", "byte_size": 1234},
+  "policy": {"id": 1, "policy_key": "AWS-PRODUCTION", "name": "…", "description": "…", "status": "ACTIVE", "control_keys": ["…"]},
+  "controls": [
+    {"control_key": "TF-AWS-SG-SSH-OPEN", "name": "…", "description": "…", "resource_types": ["…"],
+     "evaluator_type": "network_exposure", "parameters_json": {…}, "severity": "CRITICAL",
+     "risk_weight": 10, "weight_used": 10, "remediation": "…", "status_at_scan": "ACTIVE"}
+  ],
+  "skipped": [{"control_key": "…", "reason": "skipped (inactive)"}],
+  "settings": {"severity_weights": {…}, "max_upload_bytes": 1048576},
+  "scan": {"status": "COMPLETED", "error_code": null, "created_at": "…", "completed_at": "…"}
+}
+```
+
+The snapshot never contains source text, `raw_block` or parser output. History and detail views read **only** the snapshot and stored results, never live control rows (R5).
+
+## 8. Threat boundaries
+
+```mermaid
+flowchart TB
+  subgraph Untrusted
+    F[Uploaded .tf bytes]
+    J[Control/policy/settings JSON]
+  end
+  subgraph TB1["Boundary 1: transport"]
+    MW[Upload limit middleware]
+    PV[Pydantic strict schemas + registry]
+  end
+  subgraph TB2["Boundary 2: in-memory engine"]
+    P[parser: no execution, sanitised errors]
+    E[evaluators: allow-listed evidence]
+  end
+  subgraph TB3["Boundary 3: output / persistence"]
+    RD[redaction.scrub at serialisation]
+    DB[(SQLite: metadata + redacted results)]
+    LG[logs: no source, no values]
+  end
+  F --> MW --> P --> E --> RD --> DB
+  J --> PV --> DB
+  E --> LG
+```
+
+| Threat (§15) | Control in this design | Verifying test |
+|---|---|---|
+| Untrusted Terraform | parsed only (lark grammar). No `terraform`, no subprocess, no `eval`. Application code never writes upload bytes to disk (see assumption 3 for Starlette spooling) | architecture test: `app/` contains no `subprocess`, `os.system`, `eval(` or `exec(` |
+| Secrets in source | evaluator-level allow-list + global `redaction.scrub()`. The source is held only in a local variable. A log filter drops records containing a known in-flight secret (second layer) | S10, A14 leak tests over caplog, API JSON and all DB rows |
+| `raw_block` leakage | `repr=False`, never serialised, not in snapshot | test: snapshot and results contain no `raw_block` key or source fragment |
+| ReDoS | fixed named patterns; no user regex (`SecretPatternParams` is a `Literal` enum) | L3-style test rejecting a regex parameter |
+| Oversized upload | buffered middleware v2 (spike item 11) + handler re-check | U8 (body never reaches the parser) |
+| Path traversal | the filename is used only for display after sanitising (D7); no filesystem writes of uploads | test with `../../etc/passwd.tf` |
+| Unauthenticated | bound to 127.0.0.1; README warning | — (documented) |
+| Malformed params | registry + strict schemas | L2, L3 |
+
+## 9. Dashboard/API boundary
+
+- `dashboard/app.py` plus `dashboard/api_client.py` use `httpx` against `API_BASE_URL` (default `http://127.0.0.1:8000`).
+- There are six pages (§14.2). Every number shown (score, coverage, counts) comes from API responses; the dashboard does no scoring.
+- **Architecture test (L10):** walk `dashboard/**/*.py` with `ast` and fail on any `import`/`from` of `sqlalchemy`, `app.models`, `app.core.database`, `app.services` or `sqlite3`. A companion test feeds the checker a synthetic violating module to prove it fires.
+
+## 10. Dependency-ordered implementation plan (REQUIREMENTS §17)
+
+Estimates are planning figures. Every phase ends with the full suite run and its output shown, then a commit, as you instruct.
+
+| Phase | Tasks | Outputs | Tests added | Est. |
+|---|---|---|---|---|
+| 0 ✅ | Parser spike | `spikes/` | — (evidence only) | done (≈4 min of measured work + write-up) |
+| 1 Skeleton | venv, pinned `requirements.txt` (versions above + sqlalchemy, pydantic-settings, streamlit, pytest), `app/core` (config, database, errors, logging), `app/main.py` with `/health`, `Makefile`, `.env.example`, `.gitignore` (adds `.venv/`, `.session_start`), GitHub Actions workflow (3.12), pytest fixtures (temp DB, dependency override) | runnable API | test_health, L9 (error shape, no `detail`), L13 (app DB untouched), INTERNAL_ERROR handler | 0:30 |
+| 2 Parser/normaliser | `engine/parser.py` (sanitised `ParseFailure`), `engine/normalizer.py`, line map, existence rules | engine boundary | `tests/unit/test_parser_contract.py` (every spike row), `test_normalizer.py` (count/for_each/dynamic/null/duplicate) | 0:35 |
+| 3 Models, seed, CRUD | models, `seed/` (10 controls, 3 policies, settings; idempotent; associations only on first insert), services and routes for controls/policies/settings, lifecycle and status transitions | CRUD API + `/docs` | L1–L9, L11, L12, seed idempotency, filters | 1:00 |
+| 4 Evaluators | base (existence), attribute_match → network_exposure → iam_wildcard → secret_pattern → related_resource; `redaction.py` | registry complete | A1–A14, N1–N22, I1–I15, S1–S9, B1–B23 unit tests | 1:45 |
+| 5 Scan pipeline | upload middleware v2, validation order, aggregation, risk, snapshot, persistence + invariant, history and findings routes | end-to-end API (**MVP checkpoint ≈ 4h45m of work**) | U1–U12, R1–R6, invariant/rollback, duplicate finding, S10 leak tests | 0:50 |
+| 6 Fixtures/golden | `secure.tf`, `insecure.tf`, `ambiguous.tf`, `expected_results.json` | golden contract | `tests/integration/test_golden.py`, Appendix-A coverage meta-test (every ID appears in some test name or docstring) | 0:35 |
+| 7 Dashboard | 6 pages over HTTP | UI | L10 architecture test | 0:50 |
+| 8 Hardening/docs | README (Mermaid, setup, supported/unsupported forms, limitations, no-auth warning, fake-secret note), finalise this doc | docs | no-subprocess architecture test, error-code catalogue coverage test | 0:40 |
+| 9 Submission | deck, cleanup statement, tag `v1.0.0`, push only at your explicit gate | release | full suite fresh run | 0:30 |
+
+**Total remaining estimate: about 7h35m.** The 4–6 hour goal is at risk; the MVP checkpoint (API end to end) lands around 4h45m–5h. If time runs short, cut in §17 order: the create-control UI (the API stays, C1) → history simplified to list/detail → dashboard polish. Never cut: four outcomes, parser safety, redaction, risk correctness, golden tests, the API boundary.
+
+## 11. Risk register
+
+| ID | Risk | L / I | Mitigation | Evidence or trigger |
+|---|---|---|---|---|
+| R-P1 | **Parser uncertainty:** python-hcl2 8.2.0 output differs for constructs not in the spike | M / H | Contract tests pin the observed shapes; unknown shapes → `Unresolved("unsupported")` → INCONCLUSIVE; the exact version is pinned | a contract test fails on upgrade |
+| R-P2 | `with_meta` is a no-op; line numbers need a second `parses_to_tree` pass | H (observed) / L | Second pass; on mismatch or duplicates → `line=None` (allowed by §7.2) | spike item 10 |
+| R-P3 | Parser exception text contains source | H (observed) / H | Fixed message with line/column only; `raise … from None`; leak test with a secret near the syntax error | spike `13_syntax_error` |
+| R-N1 | **HCL normalisation:** literal vs expression confusion | M / H | Quote-preserving default (`strip_string_quotes=False`); an unquoted `${…}` string is always `Unresolved`; quoted + `${` → `Unresolved`; no type coercion (D14) | spike rows 3, 3b, 12 |
+| R-N2 | `$${` escapes are not unescaped, so a literal containing `$${` is treated as unresolved | L / L | Errs conservative (INCONCLUSIVE); documented | spike D_escape_examples |
+| R-J1 | **jsonencode support:** text surgery on `${jsonencode(…)}` misreads composite expressions | M / M | Exact prefix/suffix match + re-parse must give a dict; any error → INCONCLUSIVE; contract tests for each supported form plus negative forms (`merge(jsonencode…)`, `for` expressions) | spike `05_*` |
+| R-S1 | **S3 anchor/companion matching:** wrong association gives false PASS/FAIL | M / H | Matching only by exact ref regex or literal equality; unresolved and orphan rules from §8.5 implemented literally; 23 B-row tests + golden | B1–B23 |
+| R-S2 | Combinatorial edge cases (unknown-existence companion + orphan literal + interpolated anchor) | M / M | Precedence written as one pure function; property-style table test over combinations | — |
+| R-L1 | **Evidence/secret leakage** via evidence, explanation, logs, exceptions, DB or API | M / H | Typed evidence builders; explanations from fixed templates (no observed strings except allow-listed values); global scrub; log filter; leak tests scan caplog, every API JSON body and `SELECT *` of every table for the fixture secrets | S10, A14 |
+| R-U1 | **Upload size enforcement:** pass-through counting can't meet U8 | H (observed) / H | Buffered per-part middleware v2 (proven); handler re-check; bounded memory ≈ limit + 16 KiB | spike item 11 |
+| R-U2 | Middleware buffering affects other routes | L / M | Applied to `POST /api/scans` only | route-scoped test |
+| R-D1 | Python 3.14 system default vs 3.12 target | L / M | `.venv` on 3.12.16; CI pinned to 3.12 | — |
+| R-T1 | **Schedule:** ≈ 115 Appendix-A rows + golden + leak tests exceed 4–6h | H / M | MVP checkpoint at Phase 5; §17 cut order; table-driven parametrised tests (one test function covers many row IDs, each ID in a `pytest.param(id="N12")`) | elapsed time reported every turn |
+| R-T2 | Rework if an assumption in §13 is rejected | M / M | Approval gate now; the assumptions are listed explicitly | your review |
+| R-G1 | Fixture secrets trip GitHub push protection | L / M | AWS documented example key `AKIAIOSFODNN7EXAMPLE`, `hunter2-fake`, a truncated fake PEM header | push at Step 15 |
+
+## 12. Decision log
+
+| ID | Decision | Rationale / source |
+|---|---|---|
+| D1 | The repository root is this folder; no nested `guardrail/` | Matches the GitHub repo; §18 allows adjustment |
+| D2 | Python 3.12.16 venv; CI 3.12 | spec stack |
+| D3 | NOT_APPLICABLE and skipped controls are stored per control in `summary_json`/snapshot, not as `control_results` rows | §9: a resource-level result needs a resource; prior M3 |
+| D4 | Upload limit = buffered per-part middleware v2 + body cap `limit + 16 KiB` + handler re-check | spike item 11 |
+| D5 | A failed parse persists a FAILED scan with its snapshot, no results | §12 |
+| D6 | Invariant violation → full rollback → 500 `INTERNAL_ERROR` | server fault, not client |
+| D7 | Display filename: basename, `[A-Za-z0-9._-]`, max 128 chars, else `upload.tf` | path-traversal safety |
+| D8 | Score stored exactly; API also returns the rounded `risk_score_display` | §10 |
+| D9 | §11.2 parameter field names are used verbatim | no rename needed |
+| D10 | Parse with `with_comments=False, preserve_heredocs=False` | spike items 6, 10 |
+| D11 | Line numbers from `parses_to_tree` block `meta.line` | spike item 10 |
+| D12 | Only native int `count` is literal; quoted `"1"` → existence unknown → INCONCLUSIVE | spike item 8; conservative |
+| D13 | `null` attribute value → `Unresolved("null")` → INCONCLUSIVE, not "missing" | conservative; Terraform treats `null` as unset, but we don't simulate |
+| D14 | No type coercion: `"true"` ≠ `true`, `"22"` ≠ `22`. A type mismatch between a literal and the expected bool/number → INCONCLUSIVE ("type coercion not simulated"). Exception: protocol is compared as a case-insensitive string per §8.2 | spike row 12; conservative |
+| D15 | Duplicate resource address → every copy existence unknown → INCONCLUSIVE | spike: parser accepts duplicates |
+| D16 | Attribute-form `ingress = [ {...} ]` (non-empty) → INCONCLUSIVE; `ingress = []` → no ingress | not in P0 forms; conservative |
+| D17 | `1 MB` = 1,048,576 bytes | prior M1 |
+| D18 | Validation order: middleware size → policy 404 → POLICY_NOT_ACTIVE → POLICY_NO_ACTIVE_CONTROLS → INVALID_EXTENSION → EMPTY_FILE → FILE_TOO_LARGE (re-check) → INVALID_ENCODING | prior M2 |
+| D19 | A secret inside a `count = 0` resource is still FAIL (raw-source scan) | prior M4 |
+| D20 | `attribute_match` evidence masks `observed_value` when the attribute name matches `(?i)(password\|secret\|token\|key\|credential)` | prior M5 |
+| D21 | Policy `PUT control_ids` is a full replacement; L4/L5 are checked against existing associations | prior M12 |
+| D22 | Ingress entry missing `protocol`, `from_port` or `to_port` (non `-1`) → entry INCONCLUSIVE | prior M6 |
+| D23 | Duplicate `control_key`/`policy_key` on create → 422 `VALIDATION_ERROR` | prior M7 |
+| D24 | Changing severity does not change `risk_weight`; the default applies only at create without `risk_weight` | prior M8 |
+| D25 | Control `PUT status=ARCHIVED` → 422 `INVALID_STATUS_TRANSITION` | prior M9 |
+| D26 | Settings: weights > 0; `max_upload_bytes` 1 … 10,485,760 | prior M10 (upper bound is my choice) |
+| D27 | `GET /api/settings` returns the stored and effective upload limit plus its source (`env` or `db`) | prior M11 |
+| D28 | `POST /api/controls` (API) is never cut; only the create-control UI may be cut | prior C1; needed by L12 |
+
+## 13. Traceability — Appendix A
+
+Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{normalizer,aggregation,risk}.py`, `tests/integration/test_{scans_api,controls_api,policies_api,settings_api,seed,errors,history,leakage,db_isolation}.py`, `tests/architecture/test_dashboard_boundary.py`. Each row ID appears in a `pytest.param(..., id="<ID>")` or a docstring. A meta-test (`tests/test_appendix_a_coverage.py`) parses REQUIREMENTS Appendix A and fails if any ID is missing from `tests/`.
+
+### A.1 Network exposure → `app/engine/evaluators/network_exposure.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| N1, N2, N3, N4, N5, N6, N17 | `_entry_exposes()`: protocol match, port overlap, `prefixlen == 0` | `tests/unit/evaluators/test_network_exposure.py` |
+| N7, N8, N9, N10, N11, N12 | `_entry_exposes()` returns False; egress never read | same |
+| N13, N16 | `_entry_exposes()`: unresolved / invalid CIDR → INCONCLUSIVE | same |
+| N14 | `base.precedence()` (§7.5) | same |
+| N15 | `DynamicBlock("ingress")` check | same |
+| N18, N19 | unsupported rule-type branch; N19 aggregate via `aggregation.aggregate()` | same + `tests/unit/test_aggregation.py` |
+| N20 | `evaluators/base.py` existence guard | same |
+| N21 | `aggregation.aggregate()` (no results → NOT_APPLICABLE) | `tests/unit/test_aggregation.py` |
+| N22 | registry runs two network controls with different `port` | `test_network_exposure.py` |
+
+### A.2 IAM wildcard → `app/engine/evaluators/iam_wildcard.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| I1, I2, I3, I4, I5, I6, I7, I8, I12 | `_evaluate_statement()` + precedence | `tests/unit/evaluators/test_iam_wildcard.py` |
+| I9, I10, I11, I13 | `_extract_document()` (data ref / interpolated heredoc / invalid JSON / jsonencode) | same (+ `test_parser_contract.py` for I13 form) |
+| I14, I15 | role branch; I15 aggregate via `aggregation.aggregate()` | same |
+
+### A.3 Secret pattern → `app/engine/evaluators/secret_pattern.py`, `app/engine/redaction.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| S1, S2, S6, S7, S8 | pattern sets + masking | `tests/unit/evaluators/test_secret_pattern.py` |
+| S3, S4, S5 | `generic_password_assignment` exclusions | same |
+| S9 | no-match PASS with caveat | same |
+| S10 | redaction boundary + log filter | `tests/integration/test_leakage.py` |
+
+### A.4 Attribute match → `app/engine/evaluators/attribute_match.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| A1, A2, A5, A6, A8 | operator compare | `tests/unit/evaluators/test_attribute_match.py` |
+| A3, A7, A9 | `on_missing` | same |
+| A4 | `Unresolved` → INCONCLUSIVE | same |
+| A10, A11, A12, A13 | `normalizer` count/for_each + base existence guard; A10 aggregate | `tests/unit/test_normalizer.py` + `test_attribute_match.py` |
+| A14 | evidence allow-list + separate secret control | `tests/integration/test_leakage.py` |
+
+### A.5 S3 related resources → `app/engine/evaluators/related_resource.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| B1, B10, B16, B22 | `on_missing` branch | `tests/unit/evaluators/test_related_resource.py` |
+| B2, B3, B6 | matching (`.id`, `.bucket`, literal) + `all_true` | same |
+| B4, B5 | `all_true` missing / unresolved flag | same |
+| B7 | conflicting companions | same |
+| B8, B9 | unresolved-companion rule + FAIL precedence | same |
+| B11 | orphan literal companion vs nameless anchor | same |
+| B12 | ref to an anchor not in the file ignored | same |
+| B13 | unknown-existence matched companion | same |
+| B14 | no anchors → NOT_APPLICABLE | same + `test_aggregation.py` |
+| B15, B17, B18, B19 | `value_in_fails` inline/companion + step 4 combine | same |
+| B20, B21 | `present` | same |
+| B23 | aggregation + risk distinct counting | `tests/unit/test_risk.py` |
+
+### A.6 Uploads, scans and scoring → `app/core/upload_limit.py`, `app/services/scans.py`, `app/engine/aggregation.py`, `app/engine/risk.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| U1, U4, U5, U6, U7 | `scans.validate_upload()` | `tests/integration/test_scans_api.py` |
+| U8 | `UploadLimitMiddleware` | same (asserts the form parser was never invoked) |
+| U9 | `parser.parse()` → FAILED scan | same |
+| U10, U11, U12 | `scans.validate_policy()` | same |
+| U2, U3 | aggregation + risk (N/A rules) | same |
+| R1, R2, R3, R4, R6 | `risk.compute()` + `aggregation` | `tests/unit/test_risk.py` (+ R6 skipped via API in `test_scans_api.py`) |
+| R5 | snapshot `weight_used` | `tests/integration/test_history.py` |
+
+### A.7 Lifecycle and API → `app/services/{controls,policies,settings}.py`, `app/seed/`, `app/core/errors.py`
+| ID | Decided by | Test file |
+|---|---|---|
+| L1, L2, L3, L6 | `controls.update()` | `tests/integration/test_controls_api.py` |
+| L4, L5, L7 | `policies.create/update()` | `tests/integration/test_policies_api.py` |
+| L8 | `seed.run()` idempotency | `tests/integration/test_seed.py` |
+| L9 | `errors.validation_handler` | `tests/integration/test_errors.py` |
+| L10 | AST import scanner | `tests/architecture/test_dashboard_boundary.py` |
+| L11, L12 | settings seed + `controls.create()` default weight | `tests/integration/test_settings_api.py` |
+| L13 | pytest temp-DB fixture | `tests/integration/test_db_isolation.py` |
+
+## 14. Unresolved questions (need your answer)
+
+| # | Question | Default if unanswered |
+|---|---|---|
+| Q1 | "Tagle Tag summary" (§2, §19) is undefined. What is it? | Not produced until defined |
+| Q2 | Your step numbering (Steps 2–15) vs §17 phases. Please confirm the mapping. | I follow your step prompts as given |
+| Q3 | D13 and D14 are stricter than Terraform semantics (`null`, `"true"`, `"22"`, `count = "1"` → INCONCLUSIVE). Accept? | Accept (spec: INCONCLUSIVE over PASS) |
+| Q4 | D26 upper bound of 10 MiB for `max_upload_bytes` is my choice. Accept? | Accept |
+| Q5 | Do I keep the 16 KiB multipart framing allowance for the body cap (D4)? | Accept |
+
+## 15. Explicit assumptions
+
+1. The pinned versions are those installed during the spike (`python-hcl2==8.2.0`, `fastapi==0.168.0`, `starlette==1.10.0`, `python-multipart==0.0.34`, `pydantic==2.14.4`, `uvicorn==0.56.0`, `httpx==0.29.0`). The remaining packages (SQLAlchemy, pydantic-settings, Streamlit, pytest) will be pinned to their latest versions at Phase 1, and the actual versions will be recorded.
+2. Only resource blocks are evaluated. `data`, `module`, `variable`, `locals` and `provider` blocks are ignored by resource controls but are included in the raw-source secret scan.
+3. Application code never writes uploads to disk and needs no temp file (§12). Starlette's `UploadFile` uses a `SpooledTemporaryFile` with a 1 MiB rollover threshold, so a file at or under the limit is expected to stay in memory. This is **unverified**; Phase 5 adds a test asserting the spool has not rolled over for a 1 MiB upload. If it fails, the limitation is recorded rather than assumed away.
+4. "Unrestricted CIDR" is exactly `prefixlen == 0` (§8.2). Wide but non-zero prefixes (e.g. `0.0.0.0/1`) are PASS.
+5. Secret pattern sets are the named regexes in §4.4. Their behaviour is fixed by S1–S9 tests, not by a claim of completeness.
+6. Single-user, local SQLite; no concurrency guarantees beyond SQLite defaults.
+7. The app version comes from `APP_VERSION` or the `git rev-parse --short HEAD` output computed at startup (read-only; null if unavailable).
