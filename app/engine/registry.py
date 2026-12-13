@@ -13,7 +13,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.engine.evaluators import attribute_match, iam_wildcard, network_exposure, secret_pattern
+from app.engine.evaluators import (
+    attribute_match,
+    iam_wildcard,
+    network_exposure,
+    related_resource,
+    secret_pattern,
+)
 from app.schemas.evaluator_params import PARAMS_BY_EVALUATOR, StrictModel, safe_error_summary
 
 
@@ -31,9 +37,11 @@ _IMPLEMENTED: dict[str, Callable[..., Any]] = {
     "network_exposure": network_exposure.evaluate,
     "iam_wildcard": iam_wildcard.evaluate,
     "secret_pattern": secret_pattern.evaluate,
+    "related_resource": related_resource.evaluate,
 }
 _RESULT_TYPES: dict[str, Callable[[Any, tuple[str, ...]], set[str]]] = {
     "iam_wildcard": iam_wildcard.result_types,
+    "related_resource": related_resource.result_types,
 }
 
 REGISTRY: Mapping[str, EvaluatorSpec] = MappingProxyType(
