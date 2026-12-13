@@ -7,3 +7,14 @@ headless = true
 [browser]
 gatherUsageStats = false
 serverAddress = "127.0.0.1"
+
+# Design tokens (dashboard/theme.py, D114): one light theme, AA-contrast text and primary colour.
+[theme]
+base = "light"
+primaryColor = "#1D4ED8"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+textColor = "#101828"
+borderColor = "#EAECF0"
+showSidebarBorder = true
+font = "sans-serif"

@@ -1,6 +1,6 @@
 # GuardRail — Architecture, Implementation Plan, Risks and Traceability
 
-**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). **Product improvement phase in progress** (plan and records in §28, approved Prompt 18). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D113) and the phase records (§16–§28) say how.
+**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). **Product improvement phase in progress** (plan and records in §28, approved Prompt 18). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D114) and the phase records (§16–§28) say how.
 **Baseline:** `docs/REQUIREMENTS.md` v1.6.2, the source of truth. It is not edited; deviations and clarifications are recorded in §12 (Decision log).
 **Phase 0 evidence:** `spikes/README.md` and `spikes/results/*.json` (commit `375cd4b`)
 
@@ -583,6 +583,7 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D111 | Global redaction (`scrub_text`) also masks the value of a secret-named assignment inside free text (`password = "x"`, `api_key: x` → `password = ********`). It uses the same name pattern as evidence keys. Found in the Phase 8 pass: before this, a careless evaluator explanation could carry such a value through the runner. Built-in evaluators never did (their explanations are fixed templates) | §15 global redaction |
 | D112 | The README documents configuration by who actually reads it. `.env` is read only by the API (`DATABASE_URL`, `MAX_UPLOAD_BYTES`). The dashboard reads `API_BASE_URL` from the process environment. Bind host/port are Make variables (`API_HOST`/`API_PORT`, `DASH_HOST`/`DASH_PORT`). `.env.example` names the dashboard bind `DASHBOARD_HOST`/`DASHBOARD_PORT`, and `test_env_example_documents_required_variables` pins that name. It is documentation only and is left unchanged in this docs-only step; the mismatch is reported to the user | §19 README |
 | D113 | Dashboard verdict (fixes a §9 gap found in the Prompt 17 audit: `ambiguous.tf`, with 8 of 10 controls INCONCLUSIVE and none failed, was shown with a green "No failed controls" badge and a green "No findings: no control failed" message). Every risk panel now opens with one plain-language verdict from `views.assessment_banner`: any FAIL → error ("x control(s) failed", plus a note when some are also INCONCLUSIVE); otherwise any INCONCLUSIVE → warning "Incomplete assessment: this is not a clean result"; otherwise any PASS → success; otherwise info "Nothing was assessed". With nothing failed but INCONCLUSIVE controls present, the severity badge is amber and reads "No failed controls · assessment incomplete", the gauge bar is never the good-green, and the gauge title says "partial: x of y controls conclusive". The empty-findings message is a warning, not a success, in that case. History gains an "Assessment" column with the same rules. Presentation only: scores, outcomes, API and evaluators are unchanged | §9, §10, §14.2 |
+| D114 | Dashboard design system and application shell. Tokens live in `dashboard/theme.py`: one light theme; neutrals; primary `#1D4ED8`; accessible chart fills (≥ 3:1 on the page and surface colours); (background, text) pill pairs for outcomes, severities and lifecycle states (≥ 4.5:1, WCAG AA). This replaces the D108 colours, which failed AA (HIGH 2.46:1, PASS 3.03:1, LOW 3.45:1, CRITICAL 4.41:1). The tokens are mirrored in `.streamlit/config.toml` `[theme]`, and a test keeps the two in step. Components live in `dashboard/ui.py`: pill, outcome/status/severity pills, KPI card, brand, API status. They are pure functions, and every dynamic value is `html.escape`d, because they are rendered with `unsafe_allow_html`. Navigation stays one sidebar radio keyed `page`, so in-app links and existing tests keep working. It lists the screens in workflow order (Dashboard, New Scan, Results, History, Controls, Policies), each with an icon and a caption naming its group (Overview / Assess / Configure). The sidebar shows an API connection pill from `GET /health`, the API URL, the local-only warning and an outcome glossary. Every screen has a header, a one-line purpose and a "How this page works" expander. Spec section references (§) are removed from user-facing text. Tests compute the contrast ratios, check escaping, and check that no colour is hard-coded outside `theme.py`. API, evaluators and scoring are unchanged | §14.2, §15 |
 
 ## 13. Traceability — Appendix A
 
@@ -883,7 +884,7 @@ Approved in Prompt 18 on the basis of the Prompt 17 audit. The foundation (Phase
 | Step | Scope | Audit items | Status |
 |---|---|---|---|
 | PI-1 | §9 verdict: an INCONCLUSIVE scan is never presented as clean | P0-1 | Implemented (D113) |
-| PI-2 | Design-system foundation: theme, accessible status/severity colours (≥ 4.5:1, tested), `dashboard/ui.py` components with escaped HTML, grouped navigation, page headers and help text, no § references in the UI | P1-1, P1-7 | Planned |
+| PI-2 | Design-system foundation: theme, accessible status/severity colours (≥ 4.5:1, tested), `dashboard/ui.py` components with escaped HTML, grouped navigation, page headers and help text, no § references in the UI | P1-1, P1-7 | Implemented (D114) |
 | PI-3 | New Scan and Results: persistent result, spinner, policy preview and upload rules; Results tabs (Findings / Control outcomes / Resource results / Score), findings shown once, evidence as a key/value table, filters | P1-4, P1-5 | Planned |
 | Gate A | User review in a browser | | |
 | PI-4 | Controls and Policies: no ARCHIVED in the status list, archive confirmation, correct archived-control text; archived controls left out of the policy picker; key-format hint; warning when a policy has no ACTIVE control | P1-2, P1-3 | Planned |
@@ -911,3 +912,24 @@ Open decisions, left to the user: commit messages for each step; LICENSE (none u
   - `test_clean_and_failing_scans_get_their_own_verdicts`
   - `test_history_shows_a_verdict_per_scan`
 - **Sensitivity check** (reverted): with the INCONCLUSIVE branches disabled, 10 tests failed.
+
+### PI-2 record — design system and application shell (D114)
+
+- **New files:**
+  - `dashboard/theme.py`: tokens and a WCAG contrast function;
+  - `dashboard/ui.py`: escaped HTML components, navigation, page copy and glossary;
+  - `tests/unit/test_dashboard_ui.py`.
+- **Changed:**
+  - `dashboard/views.py`: colours come from the tokens, and the badge is drawn by `ui.severity_pill`;
+  - `dashboard/app.py`: sidebar shell, page headers, workflow order, and "Control outcomes (one row per control)" replaces "(aggregate, §9)";
+  - `.streamlit/config.toml`: a `[theme]` section was added, and the bind settings are unchanged.
+- **Existing test touched:** `test_results_separate_aggregate_and_resource_level_with_reasons`. Its expected subheader text was updated to the new wording; the assertion is otherwise the same. No test was removed or relaxed.
+- **New screen tests:**
+  - `test_sidebar_has_workflow_navigation_api_status_and_glossary`
+  - `test_every_screen_has_a_purpose_line_and_how_it_works`
+  - `test_sidebar_reports_an_unreachable_api_without_failing_the_page`
+  - `test_open_full_results_still_navigates_through_the_page_key`
+- **Contrast of the replaced D108 colours** (text on badge): HIGH 2.46:1, PASS 3.03:1, LOW 3.45:1, CRITICAL 4.41:1. Every new pill pair is ≥ 4.5:1, which `test_every_pill_meets_aa_text_contrast` enforces.
+- **Sensitivity checks** (reverted):
+  - restoring the old HIGH badge colour failed 1 contrast test;
+  - removing `escape()` from `ui.pill` failed 5 escaping tests.

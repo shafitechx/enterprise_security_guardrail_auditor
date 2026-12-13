@@ -17,10 +17,10 @@ import streamlit as st
 if __package__ in (None, ""):  # `streamlit run dashboard/app.py` executes this file as a script
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dashboard import views  # noqa: E402
+from dashboard import ui, views  # noqa: E402
 from dashboard.api_client import ApiClient, ApiError  # noqa: E402
 
-PAGES = ("Dashboard", "Controls", "Policies", "New Scan", "Results", "History")
+PAGES = ui.PAGES  # workflow order: Dashboard, New Scan, Results, History, Controls, Policies (D114)
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 STATUSES = ("ACTIVE", "INACTIVE", "ARCHIVED")
 EVALUATORS = ("attribute_match", "network_exposure", "iam_wildcard", "secret_pattern", "related_resource")
@@ -38,6 +38,15 @@ def call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     except ApiError as err:
         show_api_error(err)
         return None
+
+
+def page_header(page: str) -> None:
+    """Title, one-line purpose and a collapsible "How this page works" for every screen (D114)."""
+    purpose, how = ui.PAGE_INFO[page]
+    st.header(page)
+    st.caption(purpose)
+    with st.expander("How this page works"):
+        st.markdown(how)
 
 
 def open_results(scan_id: int) -> None:
@@ -75,7 +84,7 @@ def render_risk_panel(summary: dict[str, Any], key: str) -> None:
 # ----------------------------------------------------------------------------- pages
 
 def page_dashboard(api: ApiClient) -> None:
-    st.header("Dashboard")
+    page_header("Dashboard")
     scans = call(api.list_scans)
     if scans is None:
         return
@@ -93,7 +102,7 @@ def page_dashboard(api: ApiClient) -> None:
 
 
 def page_controls(api: ApiClient) -> None:
-    st.header("Controls")
+    page_header("Controls")
     cols = st.columns(4)
     name = cols[0].text_input("Name contains", key="flt-name")
     evaluator = cols[1].selectbox("Evaluator", ("",) + EVALUATORS, key="flt-eval")
@@ -161,7 +170,7 @@ def _policy_form(form_key: str, controls: list[dict[str, Any]], policy: dict[str
 
 
 def page_policies(api: ApiClient) -> None:
-    st.header("Policies")
+    page_header("Policies")
     policies = call(api.list_policies)
     controls = call(api.list_controls)
     if policies is None or controls is None:
@@ -182,8 +191,7 @@ def page_policies(api: ApiClient) -> None:
 
 
 def page_new_scan(api: ApiClient) -> None:
-    st.header("New Scan")
-    st.caption("The file is analysed statically. It is never executed, and its text is never stored.")
+    page_header("New Scan")
     policies = call(api.list_policies)
     if policies is None:
         return
@@ -216,7 +224,7 @@ def _scan_picker(api: ApiClient, label: str, key: str) -> int | None:
 
 
 def page_results(api: ApiClient) -> None:
-    st.header("Results")
+    page_header("Results")
     scan_id = _scan_picker(api, "Scan", "results-pick")
     if scan_id is None:
         return
@@ -229,7 +237,7 @@ def page_results(api: ApiClient) -> None:
     if detail["status"] != "COMPLETED":
         return
 
-    st.subheader("Control outcomes (aggregate, §9)")
+    st.subheader("Control outcomes (one row per control)")
     st.caption("One row per control. INCONCLUSIVE and NOT_APPLICABLE controls are excluded from the score.")
     st.dataframe(views.aggregate_rows(detail["aggregates"], detail.get("snapshot")), hide_index=True)
     if detail.get("skipped"):
@@ -257,7 +265,7 @@ def page_results(api: ApiClient) -> None:
 
 
 def page_history(api: ApiClient) -> None:
-    st.header("History")
+    page_header("History")
     scans = call(api.list_scans)
     if scans is None:
         return
@@ -288,12 +296,29 @@ RENDERERS: dict[str, Callable[[ApiClient], None]] = {
 }
 
 
+def render_sidebar(api: ApiClient) -> str:
+    """Brand, workflow navigation (one radio keyed "page", so links such as "Open full results" keep working),
+    API connection status and a glossary of outcomes (D114)."""
+    with st.sidebar:
+        st.markdown(ui.brand_html(), unsafe_allow_html=True)
+        page = st.radio("Navigate", PAGES, key="page", format_func=ui.nav_label, captions=ui.NAV_CAPTIONS)
+        st.divider()
+        try:
+            health = api.health()
+        except ApiError:
+            health = None
+        st.markdown(ui.api_status_html(health), unsafe_allow_html=True)
+        st.caption(f"API: {api.base_url}\n\nLocal-only, no authentication. Never expose it on a network.")
+        with st.expander("What do the outcomes mean?"):
+            st.markdown(ui.GLOSSARY)
+    return page
+
+
 def main() -> None:
-    st.set_page_config(page_title="GuardRail", layout="wide")
+    st.set_page_config(page_title="GuardRail", page_icon=":material/shield:", layout="wide",
+                       initial_sidebar_state="expanded")
     api = ApiClient()
-    st.sidebar.title("GuardRail")
-    page = st.sidebar.radio("Screen", PAGES, key="page")
-    st.sidebar.caption(f"API: {api.base_url}\n\nLocal-only, no authentication.")
+    page = render_sidebar(api)
     RENDERERS[page](api)
 
 

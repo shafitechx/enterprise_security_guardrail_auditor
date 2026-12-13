@@ -10,11 +10,13 @@ from typing import Any
 
 import plotly.graph_objects as go
 
+from dashboard import theme, ui
+
 OUTCOME_ORDER = ("FAIL", "INCONCLUSIVE", "PASS", "NOT_APPLICABLE")
 
-# Status palette (dataviz reference: critical / warning / good) plus a neutral gray for "not applicable".
-# Colour never carries meaning alone: every mark also carries its outcome label and count.
-OUTCOME_COLORS = {"FAIL": "#dc3c3d", "INCONCLUSIVE": "#fbb315", "PASS": "#0aac23", "NOT_APPLICABLE": "#8a8a8a"}
+# Status palette from dashboard/theme.py (D114): accessible fills, checked by tests. Colour never carries meaning
+# alone: every mark also carries its outcome label and count.
+OUTCOME_COLORS = dict(theme.OUTCOME_FILL)
 OUTCOME_LABELS = {
     "FAIL": "FAIL",
     "INCONCLUSIVE": "INCONCLUSIVE: could not be decided statically",
@@ -22,10 +24,10 @@ OUTCOME_LABELS = {
     "NOT_APPLICABLE": "NOT APPLICABLE: no in-scope resources",
 }
 OUTCOME_ICONS = {"FAIL": "✖", "INCONCLUSIVE": "?", "PASS": "✔", "NOT_APPLICABLE": "–"}
-SEVERITY_COLORS = {"CRITICAL": "#dc3c3d", "HIGH": "#f18a59", "MEDIUM": "#fbb315", "LOW": "#8a8a8a", "None": "#0aac23"}
-TRACK_COLOR = "#e7e7e7"
-INCOMPLETE_COLOR = OUTCOME_COLORS["INCONCLUSIVE"]  # amber; carries dark text (10.8:1)
-TEXT_COLOR = "#0b0b0b"
+SEVERITY_COLORS = dict(theme.SEVERITY_FILL)
+TRACK_COLOR = theme.TRACK
+INCOMPLETE_COLOR = theme.INCOMPLETE_FILL
+TEXT_COLOR = theme.TEXT
 
 # Every evidence key any evaluator emits (app/engine/evaluators/*). Anything else is dropped.
 EVIDENCE_KEYS = frozenset({
@@ -110,7 +112,7 @@ def risk_gauge(summary: dict[str, Any]) -> go.Figure:
         coverage = summary.get("coverage") or {}
         title = (f"Risk score (partial: {coverage.get('conclusive', 0)} of {coverage.get('applicable', 0)} "
                  f"controls conclusive)")
-    bar_color = TRACK_COLOR if na else SEVERITY_COLORS.get(severity, "#8a8a8a")
+    bar_color = TRACK_COLOR if na else SEVERITY_COLORS.get(severity, theme.OUTCOME_FILL["NOT_APPLICABLE"])
     if not na and severity == "None" and counts["INCONCLUSIVE"]:
         bar_color = INCOMPLETE_COLOR  # never the "good" green when the assessment is incomplete
     fig = go.Figure(go.Indicator(
@@ -120,8 +122,8 @@ def risk_gauge(summary: dict[str, Any]) -> go.Figure:
         title={"text": title, "font": {"size": 16, "color": TEXT_COLOR}},
         gauge={
             "shape": "angular",
-            "axis": {"range": [0, 100], "tickvals": [0, 25, 50, 75, 100], "tickcolor": "#c2c2c2",
-                     "tickfont": {"color": "#5e5e5e"}},
+            "axis": {"range": [0, 100], "tickvals": [0, 25, 50, 75, 100], "tickcolor": theme.BORDER,
+                     "tickfont": {"color": theme.TEXT_MUTED}},
             "bar": {"color": bar_color, "thickness": 0.6},
             "bgcolor": TRACK_COLOR, "borderwidth": 0,
         },
@@ -147,7 +149,7 @@ def outcome_chart(outcome_counts: dict[str, int]) -> go.Figure:
     ))
     fig.update_layout(height=220, margin={"t": 10, "b": 30, "l": 10, "r": 40}, bargap=0.35,
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", showlegend=False,
-                      xaxis={"title": "controls", "gridcolor": TRACK_COLOR, "zerolinecolor": "#c2c2c2",
+                      xaxis={"title": "controls", "gridcolor": TRACK_COLOR, "zerolinecolor": theme.BORDER,
                              "rangemode": "tozero", "dtick": 1 if max(counts, default=0) <= 10 else None},
                       yaxis={"autorange": "reversed"})
     return fig
@@ -155,15 +157,9 @@ def outcome_chart(outcome_counts: dict[str, int]) -> go.Figure:
 
 def severity_badge_html(severity: str | None, inconclusive: int = 0) -> str:
     """Highest-failed-severity badge. With nothing failed but INCONCLUSIVE controls present it is amber and says
-    the assessment is incomplete: it is never the green "clean" badge (REQUIREMENTS §9, D113)."""
-    sev = str(severity or "None")
-    label = "No failed controls" if sev == "None" else f"Highest failed severity: {sev}"
-    color = SEVERITY_COLORS.get(sev, "#8a8a8a")
-    text = TEXT_COLOR if sev in {"MEDIUM"} else "#ffffff"
-    if sev == "None" and inconclusive:
-        label, color, text = "No failed controls · assessment incomplete", INCOMPLETE_COLOR, TEXT_COLOR
-    return (f'<span style="display:inline-block;padding:4px 12px;border-radius:12px;background:{color};'
-            f'color:{text};font-weight:600">{label}</span>')
+    the assessment is incomplete: it is never the green "clean" badge (REQUIREMENTS §9, D113). Rendered by the shared
+    pill component with accessible colours (D114)."""
+    return ui.severity_pill(severity, inconclusive)
 
 
 def aggregate_rows(aggregates: list[dict[str, Any]], snapshot: dict[str, Any] | None) -> list[dict[str, Any]]:

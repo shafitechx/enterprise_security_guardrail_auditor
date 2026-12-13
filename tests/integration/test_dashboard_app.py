@@ -142,7 +142,7 @@ def test_results_separate_aggregate_and_resource_level_with_reasons(api_url, cli
     scan_id = scan(client, "ambiguous.tf")
     at = open_page("Results", scan_id=scan_id)
     subheaders = [s.value for s in at.subheader]
-    assert subheaders[:2] == ["Control outcomes (aggregate, §9)", "Resource-level results"]
+    assert subheaders[:2] == ["Control outcomes (one row per control)", "Resource-level results"]
     aggregate, resources = at.dataframe[0].value, at.dataframe[1].value
     assert len(aggregate) == 10 and set(aggregate["Control"]) == {
         "TF-AWS-SG-SSH-OPEN", "TF-AWS-SG-RDP-OPEN", "TF-AWS-IAM-WILDCARD", "TF-GENERIC-SECRET", "TF-AWS-RDS-PUBLIC",
@@ -333,3 +333,47 @@ def test_history_shows_a_verdict_per_scan(api_url, client):
     table = open_page("History").dataframe[0].value
     assert list(table["Assessment"]) == ["Findings (10 failed)", "Incomplete (8 inconclusive)",
                                          "Clean (all applicable passed)"]
+
+
+# ----------------------------------------------------------------------------- application shell (PI-2, D114)
+
+def test_sidebar_has_workflow_navigation_api_status_and_glossary(api_url):
+    from dashboard import ui
+
+    at = open_page("Dashboard")
+    nav = at.sidebar.radio(key="page")
+    assert tuple(nav.options) == tuple(ui.nav_label(p) for p in ui.PAGES) and nav.label == "Navigate"
+    assert nav.value == "Dashboard"  # the session value stays the plain page name
+    sidebar_md = [str(m.value) for m in at.sidebar.markdown]
+    assert any("GuardRail" in m for m in sidebar_md)
+    assert any("API connected · v0.1.0" in m for m in sidebar_md)
+    assert "What do the outcomes mean?" in [e.label for e in at.sidebar.expander]
+
+
+def test_every_screen_has_a_purpose_line_and_how_it_works(api_url):
+    from dashboard import ui
+
+    for page in ui.PAGES:
+        at = open_page(page)
+        main_captions = [c.value for c in at.main.caption]
+        assert main_captions[0] == ui.PAGE_INFO[page][0], page
+        assert "How this page works" in [e.label for e in at.main.expander], page
+        assert "§" not in everything_shown(at), page
+
+
+def test_sidebar_reports_an_unreachable_api_without_failing_the_page(monkeypatch):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+    monkeypatch.setenv("API_BASE_URL", f"http://127.0.0.1:{dead}")
+    at = open_page("Controls")
+    assert any("API unreachable" in str(m.value) for m in at.sidebar.markdown)
+    assert at.error[0].value.startswith("**API_UNREACHABLE**:")
+
+
+def test_open_full_results_still_navigates_through_the_page_key(api_url, client):
+    scan_id = scan(client, "insecure.tf")
+    at = open_page("Dashboard")
+    at.button(key="open-latest").click().run()
+    assert at.session_state["page"] == "Results" and at.session_state["scan_id"] == scan_id
+    assert at.header[0].value == "Results"
