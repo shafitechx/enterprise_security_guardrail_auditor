@@ -4,6 +4,14 @@ VENV        ?= .venv
 BIN         := $(VENV)/bin
 API_HOST    ?= 127.0.0.1
 API_PORT    ?= 8000
+# DASHBOARD_HOST / DASHBOARD_PORT (the names in .env.example) are accepted as aliases of DASH_HOST / DASH_PORT.
+# Precedence: DASH_* on the command line or in the environment, then DASHBOARD_*, then the localhost default.
+ifdef DASHBOARD_HOST
+DASH_HOST   ?= $(DASHBOARD_HOST)
+endif
+ifdef DASHBOARD_PORT
+DASH_PORT   ?= $(DASHBOARD_PORT)
+endif
 DASH_HOST   ?= 127.0.0.1
 DASH_PORT   ?= 8501
 

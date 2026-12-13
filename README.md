@@ -33,7 +33,7 @@ It is a review aid for Terraform intent, not a cloud-posture scanner:
 - **Risk score:** `100 × Σ weight(FAIL controls) ÷ Σ weight(PASS + FAIL controls)`, shown with the highest failed severity and conclusive coverage. When nothing is conclusive the score is **N/A**, not 0.
 - **Secrets are never stored or shown.** Source text is held in memory only. Evidence is allow-listed and redacted twice (by each evaluator and again globally), and AWS keys appear as `AKIA****************`.
 - **Scan history.** Each scan keeps an immutable snapshot of the policy, control definitions and settings used.
-- **Streamlit dashboard** with a Plotly risk gauge. It talks to the backend **only** through the HTTP API.
+- **Streamlit dashboard** with a plain-language verdict, a Plotly risk gauge, filters and a per-control score breakdown. It talks to the backend **only** through the HTTP API. Colours meet WCAG AA contrast, and every colour is paired with a text label.
 
 ## Architecture
 
@@ -60,7 +60,7 @@ flowchart LR
 
 - **Engine** (`app/engine/`): pure Python. It does no I/O and imports no database modules. Evaluators see only the normalised model, never raw parser output, and architecture tests enforce this.
 - **Persistence:** SQLite via SQLAlchemy. It stores scan metadata, SHA-256, byte size, redacted results, findings and the snapshot, but **never** the uploaded source.
-- **Details:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the data flow, normalised model, evaluator registry and parameter schemas, threat boundaries and the decision log (D1–D112).
+- **Details:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the data flow, normalised model, evaluator registry and parameter schemas, threat boundaries and the decision log (D1–D118).
 
 ## Setup
 
@@ -73,13 +73,15 @@ make install              # creates .venv and installs the exactly pinned requir
 cp .env.example .env      # optional; every default is already local-only
 ```
 
+`.env` is read **only by the API**. The dashboard and `make` read their settings from the process environment or the command line, as the table shows. `.env.example` groups its lines the same way.
+
 | Setting | Default | Read by | How to change |
 |---|---|---|---|
 | `DATABASE_URL` | `sqlite:///./guardrail.db` | API (`.env` or environment) | Local SQLite file (git-ignored) |
-| `MAX_UPLOAD_BYTES` | unset → stored setting, 1 MiB | API (`.env` or environment) | Takes precedence over the stored upload-limit setting |
+| `MAX_UPLOAD_BYTES` | unset → stored setting, 1 MiB | API (`.env` or environment) | Commented out in `.env.example`. When set, it takes precedence and `PUT /api/settings` cannot change the effective limit (`GET /api/settings` reports `"max_upload_bytes_source": "env"`) |
 | `API_BASE_URL` | `http://127.0.0.1:8000` | Dashboard (process environment) | `API_BASE_URL=http://127.0.0.1:9000 make dashboard` |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | `make api` (Make variables) | `make api API_PORT=9000` |
-| `DASH_HOST` / `DASH_PORT` | `127.0.0.1` / `8501` | `make dashboard` (Make variables); `.streamlit/config.toml` | `make dashboard DASH_PORT=8600` |
+| `DASH_HOST` / `DASH_PORT` (aliases `DASHBOARD_HOST` / `DASHBOARD_PORT`) | `127.0.0.1` / `8501` | `make dashboard` (Make variables); `.streamlit/config.toml` | `make dashboard DASH_PORT=8600` or `DASHBOARD_PORT=8600 make dashboard`. `DASH_*` wins when both are set |
 
 ## Run
 
@@ -109,13 +111,31 @@ curl -s -F "file=@tests/fixtures/insecure.tf" -F "policy_id=1" http://127.0.0.1:
 
 Errors always have the shape `{"error": {"code", "message"}}`, using the error catalogue in REQUIREMENTS §13.
 
-**Dashboard screens:**
-- **Dashboard:** latest scan, risk gauge, highest failed severity, outcome chart and coverage.
-- **Controls:** filter, edit and archive.
-- **Policies:** create, edit and associate controls.
-- **New Scan.**
-- **Results:** control outcomes separate from resource-level results, with reasons, findings, remediation and the score explanation.
-- **History:** scans with their saved snapshots.
+**Dashboard screens.** The sidebar lists them in workflow order and shows whether the API is reachable, plus a glossary of the four outcomes. Every screen opens with a one-line purpose and a "How this page works" panel.
+- **Dashboard:**
+  - summary cards (scans run, findings in the latest scan, ACTIVE controls, policies ready to scan);
+  - the latest completed scan with its verdict, risk gauge, highest failed severity, outcome chart and coverage;
+  - recent scans.
+
+  A newer scan that failed to parse is reported, never shown as the result. Before the first scan, a getting-started guide is shown.
+- **New Scan:**
+  1. Choose an ACTIVE policy, with a preview of the controls and total weight that will be evaluated.
+  2. Upload one `.tf` file; the rules and limit are stated.
+  3. Run.
+
+  The result stays on the page.
+- **Results:** the verdict and risk panel, then four tabs:
+  - **Control outcomes:** one row per control, plus skipped controls;
+  - **Resource results:** filterable;
+  - **Findings:** filterable, most severe first, with labelled redacted evidence and remediation;
+  - **How the score is calculated:** the formula with numbers, and each control's role.
+
+  A scan with any INCONCLUSIVE control is never presented as clean.
+- **History:** filterable list. Each scan's saved snapshot is shown as readable tables, including each control's weight and status at scan time next to its current values.
+- **Controls:** filter, view, then edit metadata, weight, ACTIVE/INACTIVE status and JSON parameters (with a per-evaluator hint). Archiving asks for confirmation, and archived controls are read-only.
+- **Policies:** see which policies are ready to scan; create and edit them. Archived controls cannot be newly added, a new key is checked before saving, and archiving a policy asks for confirmation.
+
+Streamlit may suggest installing `watchdog` for faster reloads while developing. It is optional, and it is not in the pinned requirements.
 
 ### Screenshots
 

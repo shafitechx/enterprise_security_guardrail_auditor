@@ -68,3 +68,46 @@ def test_requirements_are_exactly_pinned():
         assert "==" in r, f"not exactly pinned: {r}"
     names = {r.split("==")[0].lower() for r in reqs}
     assert {"python-hcl2", "python-multipart", "fastapi", "sqlalchemy", "pydantic", "streamlit", "pytest"} <= names
+
+
+# ----------------------------------------------------------------------------- release hygiene (PI-6, D118)
+
+def _make_dry_run(target: str, *args: str, **env: str) -> str:
+    import os
+    import subprocess
+
+    clean = {k: v for k, v in os.environ.items()
+             if not k.startswith(("DASH_", "DASHBOARD_", "API_HOST", "API_PORT"))}
+    out = subprocess.run(["make", "-n", target, *args], cwd=REPO_ROOT, env={**clean, **env},
+                         capture_output=True, text=True, check=True)
+    return out.stdout.strip().splitlines()[-1]
+
+
+def test_env_example_leaves_max_upload_bytes_commented_out():
+    lines = (REPO_ROOT / ".env.example").read_text().splitlines()
+    assert not any(line.startswith("MAX_UPLOAD_BYTES=") for line in lines)
+    assert "# MAX_UPLOAD_BYTES=1048576" in lines  # still documented, opt-in only
+
+
+def test_makefile_defaults_stay_on_localhost():
+    assert "--server.address 127.0.0.1 --server.port 8501" in _make_dry_run("dashboard")
+    assert "--host 127.0.0.1 --port 8000" in _make_dry_run("api")
+
+
+def test_makefile_accepts_the_env_example_dashboard_names_as_aliases():
+    assert "--server.port 8599" in _make_dry_run("dashboard", DASHBOARD_PORT="8599")
+    assert "--server.port 8598" in _make_dry_run("dashboard", "DASHBOARD_PORT=8598")
+
+
+def test_explicit_dash_variables_win_over_the_aliases():
+    line = _make_dry_run("dashboard", "DASH_PORT=8597", DASHBOARD_PORT="8599")
+    assert "--server.port 8597" in line
+
+
+def test_readme_documents_configuration_and_the_current_decision_log():
+    import re
+
+    readme = (REPO_ROOT / "README.md").read_text()
+    assert "DASHBOARD_HOST" in readme and "max_upload_bytes_source" in readme
+    decisions = re.findall(r"^\| D(\d+) \|", (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text(), re.M)
+    assert f"(D1–D{max(map(int, decisions))})" in readme
