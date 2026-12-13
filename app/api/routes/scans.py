@@ -1,15 +1,19 @@
-"""Scan history routes (read side). POST /api/scans (upload + assessment) is added in Phase 5."""
+"""Scan routes: POST /api/scans (upload + synchronous assessment, §12) and the history/detail/findings reads."""
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.errors import AppError, ErrorCode
+from app.engine.aggregation import aggregate_controls
 from app.models import ControlResult, Finding, Scan
+from app.services.scans import run_scan
 
 router = APIRouter(prefix="/api/scans", tags=["scans"])
 
@@ -54,10 +58,41 @@ def list_scans(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return [_list_item(s) for s in scans]
 
 
+def recomputed_aggregates(scan: Scan) -> list[dict[str, Any]]:
+    """§13.2: aggregates derived deterministically from the stored rows and the snapshot's evaluated controls
+    (weight_used set). Falls back to the result rows' own control keys when there is no snapshot."""
+    evaluated = [{"control_key": c["control_key"], "severity": c["severity"], "weight_used": c["weight_used"]}
+                 for c in scan.snapshot_json.get("controls", []) if c.get("weight_used") is not None]
+    if not evaluated:
+        seen: dict[str, ControlResult] = {}
+        for r in scan.results:
+            seen.setdefault(r.control_key, r)
+        evaluated = [{"control_key": k, "severity": r.severity, "weight_used": r.weight_used} for k, r in seen.items()]
+    names = {c["control_key"]: c.get("name") for c in scan.snapshot_json.get("controls", [])}
+    aggregates = aggregate_controls(evaluated, scan.results)
+    for a in aggregates:
+        a["name"] = names.get(a["control_key"])
+    return aggregates
+
+
+@router.post("", status_code=201)
+async def create_scan(request: Request, file: UploadFile = File(...), policy_id: int = Form(...),
+                      db: Session = Depends(get_db)) -> JSONResponse:
+    """Upload exactly one .tf file and assess it synchronously against an ACTIVE policy."""
+    form = await request.form()  # already parsed by FastAPI (cached); used only to count file parts
+    if len(form.getlist("file")) != 1:
+        raise AppError(ErrorCode.VALIDATION_ERROR, "Exactly one file must be uploaded in the 'file' field.")
+    data = await file.read()
+    summary = await run_in_threadpool(run_scan, db, request.app.state.settings, policy_id, file.filename, data)
+    return JSONResponse(status_code=201, content=summary)
+
+
 @router.get("/{scan_id}")
 def get_scan(scan_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     scan = _get_scan(db, scan_id)
-    return {**_list_item(scan), "results": [_result(r) for r in scan.results], "snapshot": scan.snapshot_json}
+    return {**_list_item(scan), "aggregates": recomputed_aggregates(scan),
+            "skipped": scan.summary_json.get("skipped", []),
+            "results": [_result(r) for r in scan.results], "snapshot": scan.snapshot_json}
 
 
 @router.get("/{scan_id}/findings")

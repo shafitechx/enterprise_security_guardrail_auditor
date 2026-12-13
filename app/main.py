@@ -10,6 +10,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import init_db, make_engine, make_session_factory
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
+from app.core.upload_limit import UploadLimitMiddleware
 from app.seed.run import seed_database
 from app.version import APP_VERSION
 
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = session_factory
     register_error_handlers(app)
+    app.add_middleware(UploadLimitMiddleware)  # POST /api/scans only (D4, R-U2)
     app.include_router(health.router)
     app.include_router(controls.router)
     app.include_router(policies.router)

@@ -549,6 +549,18 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D85 | `present`: two matched companions → "conflicting configuration" INCONCLUSIVE, and an unresolved companion still turns PASS into INCONCLUSIVE. "Any declaration → PASS" is applied among definite declarations only (conservative reading of §8.5 step 4) | §8.5; conservative |
 | D86 | Evidence `{anchor, declarations: [{source, kind, attribute, outcome, observed_value}]}`. `source` = `"inline"`, the companion address, or the companion **type** for a conflict entry. `observed_value` is only a configured failing value (FAIL), a bool (`all_true`), or null; a non-failing literal such as `"private"` is never echoed. Explanations name attributes, addresses and types only | ARCHITECTURE §3 evidence table |
 | D87 | B23 is split by component. The engine part (three buckets, two FAIL results, aggregate FAIL; each FAIL gets one Finding by the §13.2 invariant) is tested here. "Counted once in the score" is risk scoring (§10) and is tested with the Phase 5 scorer | Appendix A row spans engine and scoring |
+| D88 | Pipeline = `app/services/scans.py::run_scan` (validate → decode → parse → normalise → `run_control` per ACTIVE control → `aggregate_controls` → `risk_summary` → `build_snapshot` → `persist_completed_scan`). The route is `async`: it reads the already-parsed form (cached by Starlette) only to require **exactly one** `file` part, then runs the synchronous pipeline in the threadpool. The source is registered with `sensitive_values` while held | §12, ARCHITECTURE §2 |
+| D89 | Display score rounds **half up** (`Decimal` `ROUND_HALF_UP`): 12.5 → 13. Python's `round()` would give 12 (banker's rounding) and under-report risk. The exact float is stored in `scans.risk_score` | §10 "rounded to the nearest integer"; conservative |
+| D90 | `summary_json` = the 201 body without `scan_id`: risk fields (score, display, numerator, denominator, included/excluded counts, outcome counts per control, coverage `{conclusive, applicable, ratio, display}`, highest failed severity), `skipped_count`, `affected_resources_by_control` (count of FAIL results), `aggregates[]` (`control_key, name, severity, weight_used, outcome, result_counts, affected_resources`), `skipped[]`, policy and source metadata, timestamps. A FAILED scan stores status, error code, metadata and `risk_score = null` | §10, §12, D3 |
+| D91 | `highest_failed_severity` is the string `"None"` when nothing failed (as §10 and R4 display it). Coverage `display` is `"x of y applicable controls conclusively assessed"` or `"N/A"` when y = 0 | §10, U2, U3, R3 |
+| D92 | The snapshot lists **every** control of the policy with `status_at_scan`; `weight_used` is set for evaluated controls and `null` for skipped ones. It also records `policy.created_at/updated_at`, the settings in force (severity weights, effective upload limit and its source), and is detached by a JSON round-trip. A FAILED scan also gets a snapshot (D5) | §13.1 |
+| D93 | `sha256` and `byte_size` describe the uploaded bytes **including** a leading BOM. Only a leading UTF-8 BOM is stripped before decoding; a U+FEFF elsewhere is ordinary text | §12, U7 |
+| D94 | Extension rule: the basename ends with `.tf` case-insensitively **and** has a non-empty stem (`.tf` alone → `INVALID_EXTENSION`). A missing filename → `INVALID_EXTENSION` | §12, U4, U5 |
+| D95 | A multipart part with `filename=""` is not a file for Starlette, so the request has no file → 422 `VALIDATION_ERROR`. Two `file` parts → 422 `VALIDATION_ERROR` ("exactly one file"). Neither creates a row | §12 "exactly one file" |
+| D96 | `UploadLimitMiddleware` (`app/core/upload_limit.py`) is spike design v2. The limit is read **per request** (env `MAX_UPLOAD_BYTES`, else the stored setting), in a worker thread. It matches `POST /api/scans` with or without a trailing slash. Malformed multipart is passed through to the app's own validation. The handler re-checks the decoded size | §12, D4, D27, U8 |
+| D97 | Findings: `title` = control name, `description` = control description, `severity`, `weight_used` = the control's `risk_weight` at scan time, `remediation`, `status = OPEN`; one per FAIL result, never collapsed. An evaluator exception or an invariant violation → 500 `INTERNAL_ERROR` with nothing persisted (D6) | §9, §13.2 |
+| D98 | Leak tests check every stripped source line of 12+ characters, excluding lines that appear verbatim in seeded control/policy metadata (e.g. remediation "Set encrypted = true"). Each test pins its exact excluded set (`tests/helpers.py::leak_check_lines`) so the check cannot silently weaken | §15 |
+| D99 | `GET /api/scans/{id}` returns `aggregates` recomputed from the stored rows and the snapshot's evaluated controls (falls back to the rows' control keys when a scan has no snapshot) next to the stored `summary`; a test asserts they are equal | §13.2 "computed deterministically from the stored results" |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -644,7 +656,7 @@ Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{norma
 
 1. The pinned versions are those installed during the spike (`python-hcl2==8.2.0`, `fastapi==0.168.0`, `starlette==1.10.0`, `python-multipart==0.0.34`, `pydantic==2.14.4`, `uvicorn==0.56.0`, `httpx==0.29.0`). The remaining packages (SQLAlchemy, pydantic-settings, Streamlit, pytest) will be pinned to their latest versions at Phase 1, and the actual versions will be recorded.
 2. Only resource blocks are evaluated. `data`, `module`, `variable`, `locals` and `provider` blocks are ignored by resource controls but are included in the raw-source secret scan.
-3. Application code never writes uploads to disk and needs no temp file (§12). Starlette's `UploadFile` uses a `SpooledTemporaryFile` with a 1 MiB rollover threshold, so a file at or under the limit is expected to stay in memory. This is **unverified**; Phase 5 adds a test asserting the spool has not rolled over for a 1 MiB upload. If it fails, the limitation is recorded rather than assumed away.
+3. Application code never writes uploads to disk and needs no temp file (§12). Starlette's `UploadFile` uses a `SpooledTemporaryFile` with a 1 MiB rollover threshold. **Verified in Phase 5** (`test_one_mib_upload_is_not_spooled_to_disk`): a 1 MiB upload does not roll over. **Limitation:** if `MAX_UPLOAD_BYTES` is raised above 1 MiB (up to 10 MiB, D26), Starlette, not application code, spools larger files to an anonymous temporary file that it deletes on close.
 4. "Unrestricted CIDR" is exactly `prefixlen == 0` (§8.2). Wide but non-zero prefixes (e.g. `0.0.0.0/1`) are PASS.
 5. Secret pattern sets are the named regexes in §4.4. Their behaviour is fixed by S1–S9 tests, not by a claim of completeness.
 6. Single-user, local SQLite; no concurrency guarantees beyond SQLite defaults.
@@ -732,3 +744,35 @@ Test-first: `tests/unit/evaluators/test_related_resource.py` (B1–B23 plus edge
 - Ignoring conflicts (taking the first matched companion) failed 3 tests (B7, present conflict, unknown-existence conflict).
 
 All five P0 evaluators are now registered.
+
+## 24. Phase 5 record — scan pipeline
+
+**Implemented:**
+- `app/core/upload_limit.py`: middleware v2.
+- `app/engine/risk.py`: §10.
+- `aggregation.aggregate_controls`: §9 per control.
+- `app/services/snapshot.py`: §13.1.
+- `app/services/scans.py`: D18 validation, pipeline, FAILED-scan path, findings.
+- `POST /api/scans`, plus `aggregates`/`skipped` in `GET /api/scans/{id}`.
+- Middleware registration in `create_app`.
+
+Persistence reuses `persist_completed_scan` / `persist_failed_scan` and the Phase 3 invariant unchanged.
+
+**Tests:**
+- `tests/integration/test_scans_api.py`: U1–U12, validation order, request shape, filename sanitising, middleware (honest, chunked and lying `Content-Length`; env and DB limits; route scoping; handler re-check; spool).
+- `tests/integration/test_scan_pipeline.py`: R1–R4, R6, one result per pair, one Finding per FAIL, distinct-control scoring, determinism.
+- `tests/integration/test_history.py`: R5, snapshot contents and immutability.
+- `tests/integration/test_scan_atomicity.py`: §16.2 through the pipeline.
+- `tests/unit/test_risk.py`.
+- End-to-end S10 leak tests added to `test_leakage.py`.
+- `test_error_catalogue.py`: the deferred set is now empty, so all 16 codes are produced.
+
+**Test corrections during the phase** (expectations in new tests, not product changes):
+- A part with `filename=""` is `VALIDATION_ERROR` (D95).
+- The middleware-scope test asserts schema validation, not 200.
+- A detached-session access in a test.
+- Seed-metadata lines in leak checks, now pinned (D98).
+
+**Mutation checks** (both reverted):
+- Scoring per failing resource failed R2 and the multi-control test.
+- Removing the middleware failed 3 tests (U8, chunked, lying `Content-Length`). The handler re-check still produced `FILE_TOO_LARGE`, but only after the multipart parser had run.

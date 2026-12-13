@@ -1,6 +1,6 @@
-"""Error-code catalogue (REQUIREMENTS §14.1): every code reachable in Phase 3 is produced through the API in
-the single structured shape. Upload/scan codes are produced in Phase 5 (POST /api/scans); that list is pinned
-here so it cannot silently grow.
+"""Error-code catalogue (REQUIREMENTS §14.1, §16.2): EVERY code in the catalogue is produced through the API in
+the single structured shape. Phase 3 pinned the upload/scan codes as deferred; Phase 5 produces them, so the
+deferred set is now empty and the partition test proves full coverage.
 """
 from __future__ import annotations
 
@@ -14,12 +14,9 @@ from app.core.database import get_db
 from app.core.errors import INTERNAL_ERROR_MESSAGE, ErrorCode
 from app.models import ControlResult, Policy, Scan, utcnow
 from app.services.scan_persistence import persist_completed_scan
-from tests.helpers import assert_error, control_id, new_control_payload, policy_id
+from tests.helpers import assert_error, control_id, new_control_payload, policy_id, upload
 
-DEFERRED_TO_PHASE_5 = {
-    "POLICY_NOT_ACTIVE", "POLICY_NO_ACTIVE_CONTROLS", "INVALID_EXTENSION", "EMPTY_FILE", "INVALID_ENCODING",
-    "FILE_TOO_LARGE", "PARSE_ERROR",
-}
+DEFERRED_TO_PHASE_5: set[str] = set()  # all seven upload/scan codes are produced since Phase 5
 
 
 def trigger(client, code: str):
@@ -44,6 +41,23 @@ def trigger(client, code: str):
         return client.get("/api/policies/31337")
     if code == "INTERNAL_ERROR":
         return client.get("/_test/forged-invariant-violation")
+    if code == "POLICY_NOT_ACTIVE":
+        client.put(f"/api/policies/{baseline}", json={"status": "INACTIVE"})
+        return upload(client, b"# x\n", pid=baseline)
+    if code == "POLICY_NO_ACTIVE_CONTROLS":
+        for key in ("TF-AWS-SG-SSH-OPEN", "TF-AWS-SG-RDP-OPEN", "TF-AWS-IAM-WILDCARD", "TF-GENERIC-SECRET"):
+            client.put(f"/api/controls/{control_id(client, key)}", json={"status": "INACTIVE"})
+        return upload(client, b"# x\n", pid=baseline)
+    if code == "INVALID_EXTENSION":
+        return upload(client, b"# x\n", filename="main.tf.json")
+    if code == "EMPTY_FILE":
+        return upload(client, b"")
+    if code == "INVALID_ENCODING":
+        return upload(client, b"\xe9\xff")
+    if code == "FILE_TOO_LARGE":
+        return upload(client, b"#" * (1_048_576 + 1))
+    if code == "PARSE_ERROR":
+        return upload(client, b"resource {{{")
     raise AssertionError(code)
 
 
@@ -74,6 +88,10 @@ def test_each_phase3_error_code_is_produced_in_structured_shape(cat_client, code
     if code == "INTERNAL_ERROR":
         assert body["error"]["message"] == INTERNAL_ERROR_MESSAGE
         assert cat_client.get("/api/scans").json() == []  # whole transaction rolled back
+    if code == "PARSE_ERROR":
+        assert isinstance(body["error"]["scan_id"], int)
+    else:
+        assert "scan_id" not in body["error"]
 
 
 def test_catalogue_partition_is_complete():

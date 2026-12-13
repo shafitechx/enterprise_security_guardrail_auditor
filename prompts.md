@@ -207,3 +207,90 @@ Git: make two commits once the full suite passes:
 
 Show me `git log --oneline` and `git status`.
 ```
+
+---
+
+## Prompt 12 — logged at 2026-12-13T19:33:21Z
+
+```text
+Begin Phase 5. Implement the scan pipeline exactly as specified in docs/REQUIREMENTS.md.
+
+**1. Scan endpoint and upload validation**
+- Implement `POST /api/scans` using multipart/form-data with fields `file` and `policy_id`.
+- Enforce the request-body and file-size limits proven in the parser spike. The 1 MB + 1 byte case must return `422 FILE_TOO_LARGE` before multipart parsing, as specified.
+- Implement all upload validation cases U1–U12: empty file, extension, case-insensitive `.TF`, UTF-8 validation, BOM handling, size limit, inactive policy, policy with no active controls and unknown policy.
+- Validation failures must not create scan records.
+- A valid UTF-8 file that fails parsing must create a stored `FAILED` scan and return HTTP 422 `PARSE_ERROR` with `scan_id` and a sanitized message.
+- A successful assessment must return HTTP 201 with a completed scan summary.
+- Keep orchestration synchronous.
+
+**2. Evaluation and persistence**
+- Run the registered evaluators against the normalised resources and persist resource-level `ControlResult` records.
+- Preserve one result per applicable control/resource pair, including file-scoped results.
+- Derive aggregate control outcomes deterministically using §9:
+  1. Any resource FAIL → aggregate FAIL.
+  2. Otherwise, any INCONCLUSIVE → aggregate INCONCLUSIVE.
+  3. Otherwise, one or more applicable results and all PASS → aggregate PASS.
+  4. Otherwise → NOT_APPLICABLE.
+- Report INACTIVE/ARCHIVED controls separately as skipped, not as assessment outcomes.
+- Create exactly one Finding for every resource-level FAIL result, and no Finding for any other outcome.
+- Keep each failing resource's result and Finding distinct. Never collapse multiple failing resources into one Finding.
+
+**3. Risk scoring — §10**
+Implement the exact weighted failure ratio:
+`100 × sum(weight_used for distinct aggregate-FAIL controls) / sum(weight_used for distinct aggregate-PASS or aggregate-FAIL controls)`.
+- Count each control at most once in the numerator and denominator, regardless of how many resources fail.
+- Use the actual `risk_weight` snapshotted at scan time, not severity defaults.
+- Exclude INCONCLUSIVE, NOT_APPLICABLE and skipped controls.
+- A zero denominator must produce N/A, not zero.
+- Calculate conclusive coverage exactly as specified in §10.
+- Calculate highest failed severity from aggregate-FAIL controls, or `None` when nothing failed.
+- Preserve affected-resource counts separately.
+- Store the exact score and round only for display.
+- Test R1–R6, including multiple failing resources for one control and a policy weight change after a scan.
+
+**4. Immutable scan snapshots — §13.1**
+Every scan's `snapshot_json` must preserve:
+- Policy identity, name and complete definition.
+- Included control definitions and parameters, including status at scan time.
+- Severity and actual `weight_used` per evaluated control.
+- Skipped controls and reasons.
+- App version or Git commit, `python-hcl2` version, and normaliser/evaluator schema version.
+- Source SHA-256, byte size and sanitised filename.
+- Scan status and timestamps.
+
+Snapshots must remain unchanged if the policy, controls, parameters or weights are edited later. Never include raw Terraform source or `raw_block` in snapshots.
+
+**5. Atomic persistence — §13.2 and §16.2**
+- Persist the scan, resource-level results, findings, summary and snapshot consistently.
+- Enforce the bidirectional pre-commit invariant:
+  - Every FAIL ControlResult has exactly one linked Finding.
+  - Every non-FAIL ControlResult has no Finding.
+- The unique constraint on `Finding.control_result_id` enforces at-most-one only; do not rely on it to enforce existence.
+- If either invariant is violated, reject and roll back the entire scan transaction. No partial results, findings or scan-completion state may remain committed.
+- Add the mandatory test that attempts to commit a FAIL ControlResult without a Finding and proves the entire transaction is rejected and rolled back.
+- Retain and test the duplicate-Finding constraint and whole-scan atomic rollback.
+
+**6. Security and leakage tests**
+- Prove that original source text and `raw_block` never reach the database, API responses, snapshots, logs or error messages.
+- Apply the existing global redaction pass to all persisted and returned evidence.
+- Never expose raw parser exceptions or source snippets.
+- Use safe structured error codes and messages.
+
+**7. Required tests**
+- Implement all Appendix A cases U1–U12 and R1–R6.
+- Add multi-resource tests proving several resource-level FAIL results produce several Findings but only one risk contribution for that aggregate-FAIL control.
+- Add snapshot immutability tests, including changing a policy/control weight after a completed scan.
+- Add all §16.2 atomic-write tests, including FAIL-without-Finding rejection and rollback.
+- Add security tests for database, API, snapshot and log leakage.
+- Do not weaken, skip, delete or bypass existing tests.
+
+Before implementation, inspect the existing models, database transaction handling, evaluator outputs, API error handling and architecture decisions. Reuse the established contracts rather than creating parallel implementations. Record any genuinely unspecified decisions in docs/ARCHITECTURE.md and apply the conservative rule in CLAUDE.md.
+
+Run the full test suite and show the exact command, actual output, exit code and any warnings. Do not claim success without the real test output.
+
+Git: when the full suite passes, commit with the message:
+`feat(scan): add scan pipeline, findings, risk scoring and snapshots`
+
+Show me `git log --oneline` and `git status`.
+```

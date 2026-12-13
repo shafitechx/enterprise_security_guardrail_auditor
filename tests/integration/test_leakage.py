@@ -161,3 +161,48 @@ def test_source_line_exclusions_are_only_seed_metadata():
     """Guard: the metadata exclusion removes exactly one line and never a line containing a secret."""
     all_lines = [ln.strip() for ln in SOURCE.splitlines() if len(ln.strip()) >= 12]
     assert sorted(set(all_lines) - set(SOURCE_LINES)) == ["publicly_accessible = false"]
+
+
+# ----------------------------------------------------------------------------- end to end through POST /api/scans
+
+def _dump_db(app) -> str:
+    with app.state.session_factory() as session:
+        return "\n".join(repr(tuple(row)) for table in Base.metadata.sorted_tables
+                         for row in session.execute(table.select()))
+
+
+def test_S10_end_to_end_upload_leaks_nothing_anywhere(app, client, caplog):
+    from tests.helpers import upload
+
+    caplog.set_level(logging.DEBUG)
+    response = upload(client, SOURCE.encode())
+    assert response.status_code == 201, response.text
+    scan_id = response.json()["scan_id"]
+    secret_fails = [a for a in response.json()["aggregates"] if a["control_key"] == "TF-GENERIC-SECRET"]
+    assert secret_fails[0]["outcome"] == "FAIL" and secret_fails[0]["affected_resources"] == 5
+
+    bodies = {"POST /api/scans": response.text}
+    for path in ("/api/scans", f"/api/scans/{scan_id}", f"/api/scans/{scan_id}/findings"):
+        bodies[path] = client.get(path).text
+    snapshot = json.dumps(client.get(f"/api/scans/{scan_id}").json()["snapshot"])
+
+    assert any("scan completed" in r.getMessage() for r in caplog.records)   # capture really saw the pipeline
+    outputs = {**bodies, "snapshot": snapshot, "database rows": _dump_db(app),
+               "logs": caplog.text + "".join(repr(r.args) for r in caplog.records)}
+    for where, text in outputs.items():
+        assert_clean(text, where)
+        assert "raw_block" not in text, where
+
+
+def test_S10_parse_error_path_leaks_nothing(app, client, caplog):
+    from tests.helpers import upload
+
+    caplog.set_level(logging.DEBUG)
+    broken = SOURCE + '\nresource "aws_instance" "x" {\n  password = "hunter2-fake-db-password" {{{\n'
+    response = upload(client, broken.encode())
+    assert response.status_code == 422 and response.json()["error"]["code"] == "PARSE_ERROR"
+    scan_id = response.json()["error"]["scan_id"]
+    outputs = {"response": response.text, "detail": client.get(f"/api/scans/{scan_id}").text,
+               "database rows": _dump_db(app), "logs": caplog.text}
+    for where, text in outputs.items():
+        assert_clean(text, where)
