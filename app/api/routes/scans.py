@@ -80,11 +80,22 @@ async def create_scan(request: Request, file: UploadFile = File(...), policy_id:
                       db: Session = Depends(get_db)) -> JSONResponse:
     """Upload exactly one .tf file and assess it synchronously against an ACTIVE policy."""
     form = await request.form()  # already parsed by FastAPI (cached); used only to count file parts
-    if len(form.getlist("file")) != 1:
-        raise AppError(ErrorCode.VALIDATION_ERROR, "Exactly one file must be uploaded in the 'file' field.")
-    data = await file.read()
-    summary = await run_in_threadpool(run_scan, db, request.app.state.settings, policy_id, file.filename, data)
+    try:
+        if len(form.getlist("file")) != 1:
+            raise AppError(ErrorCode.VALIDATION_ERROR, "Exactly one file must be uploaded in the 'file' field.")
+        data = await file.read()
+        summary = await run_in_threadpool(run_scan, db, request.app.state.settings, policy_id, file.filename, data)
+    finally:
+        await close_uploads(form, file)  # §15: release every spooled upload on every path (D110)
     return JSONResponse(status_code=201, content=summary)
+
+
+async def close_uploads(form: Any, file: UploadFile) -> None:
+    """Close the handler's file and every file part of the form. The upload's file name is display data only: it is
+    never used as a filesystem path, and the only buffer is Starlette's anonymous SpooledTemporaryFile."""
+    parts = [v for _, v in form.multi_items() if hasattr(v, "close") and hasattr(v, "filename")]
+    for part in {id(p): p for p in [file, *parts]}.values():
+        await part.close()
 
 
 @router.get("/{scan_id}")

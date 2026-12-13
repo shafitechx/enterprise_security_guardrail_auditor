@@ -4,6 +4,7 @@ explanation, on top of each evaluator's own allow-listed evidence builder (defen
 * Keys whose name looks secret-bearing are fully masked.
 * AWS access key IDs anywhere in a string keep their first four characters: ``AKIA****************``.
 * Strings containing a private-key header are fully masked.
+* The value of a secret-named assignment inside text (``password = "x"``, ``api_key: x``) is masked (D111).
 * Only JSON literals survive (str/int/float/bool/None, lists, dicts); anything else → ``<non-literal>``.
 * Strings are truncated to 128 characters (+ "…").
 """
@@ -19,6 +20,9 @@ MAX_STRING = 128
 SECRET_NAME = re.compile(r"(?i)(password|passwd|secret|token|api_?key|private_?key|credential|key)")
 AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
 PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+SECRET_ASSIGNMENT = re.compile(
+    r"(?i)(\b[\w.-]*(?:password|passwd|secret|token|api_?key|private_?key|credential|key)[\w.-]*)"
+    r"(\s*[:=]\s*)(\"[^\"]*\"?|'[^']*'?|[^\s,;)]+)")
 
 
 def is_secret_name(name: str) -> bool:
@@ -33,6 +37,7 @@ def scrub_text(text: str, limit: int = MAX_STRING) -> str:
     if PRIVATE_KEY.search(text):
         return MASK
     text = AWS_ACCESS_KEY.sub(lambda m: mask_aws_key(m.group(0)), text)
+    text = SECRET_ASSIGNMENT.sub(lambda m: f"{m.group(1)}{m.group(2)}{MASK}", text)
     return text if len(text) <= limit else text[:limit] + "…"
 
 

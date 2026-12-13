@@ -317,3 +317,16 @@ Begin Phase 7. Implement the Streamlit dashboard as an API client only, reading 
 
 Git: when the full suite passes, commit with the message "feat(dashboard): add Streamlit dashboard with risk score gauge and API boundary test". Show me git log --oneline.
 ```
+
+---
+
+## Prompt 15 — logged at 2026-12-13T20:46:23Z
+
+```text
+Begin Phase 8. Run the security and reliability pass from §15 and confirm each item with the test that proves it: upload size limit before multipart parsing, extension and UTF-8 validation, generated temp names with cleanup in finally, sanitised parser errors, no source or raw_block in logs, DB, API or snapshots, global redaction, localhost binding, strict schemas, idempotent seed. Then write the README per §19 (purpose, CI status badge for the repository's tests workflow, Mermaid architecture diagram, setup, run commands, supported and unsupported resource forms, limitations from §22, local-only/no-auth warning, fake-fixture-secret note, AI transparency statement) and finalise docs/ARCHITECTURE.md with all recorded decisions. Run the full suite and show the actual output.
+
+Git: make two commits once the full suite passes —
+"chore(security): complete hardening pass with verifying tests" (any code and test changes from the pass; if the pass needed no changes, skip this commit and say so), then
+"docs: complete README and architecture documentation".
+Show me git log --oneline.
+```

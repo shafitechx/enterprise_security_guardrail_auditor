@@ -1,6 +1,8 @@
 """Global redaction pass applied to every result at the engine boundary (REQUIREMENTS §8.4, §15)."""
 from __future__ import annotations
 
+import pytest
+
 from app.engine.redaction import MASK, mask_aws_key, scrub_evidence, scrub_text
 
 
@@ -38,3 +40,16 @@ def test_scrub_does_not_mutate_input():
     data = {"password": "x"}
     scrub_evidence(data)
     assert data == {"password": "x"}
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ('found password = "hunter2-fake" here', "found password = ******** here"),
+    ("db_password=hunter2-fake;", "db_password=********;"),
+    ("api_key: 'fake-key-value'", "api_key: ********"),
+    ('SECRET_TOKEN="unterminated', "SECRET_TOKEN=********"),
+    ("ingress[0] allows protocol tcp on port 22 from 0.0.0.0/0", "ingress[0] allows protocol tcp on port 22 from 0.0.0.0/0"),
+    ("publicly_accessible equals True", "publicly_accessible equals True"),
+])
+def test_secret_named_assignments_in_text_are_masked(text, expected):
+    """D111: global redaction masks the value of a secret-named assignment anywhere in text."""
+    assert scrub_text(text) == expected
