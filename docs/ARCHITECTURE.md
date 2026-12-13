@@ -227,7 +227,7 @@ Named, fixed, linear-time regexes compiled at import (no nested quantifiers). Th
 | Set | Pattern | Masking |
 |---|---|---|
 | `aws_access_key` | `\b(AKIA\|ASIA)[A-Z0-9]{16}\b` | first 4 characters kept, the rest `*` → `AKIA****************` |
-| `generic_password_assignment` | `\b(?:[A-Za-z0-9_]*_)?(password\|passwd\|secret\|token\|api_key\|apikey)\s*=\s*"([^"\\$]\|\\.)+"` (case-insensitive), then the captured value must be non-empty and must not contain `${` | `********` |
+| `generic_password_assignment` | `(?<![A-Za-z0-9_])"?(?:[A-Za-z0-9_]*_)?(password\|passwd\|secret\|token\|api_key\|apikey)"?\s*[=:]\s*"((?:[^"\\]\|\\.)*)"` (case-insensitive), then the captured value must be non-empty and must not contain `${` (implemented form, D71–D73; the earlier draft excluded every `$`) | `********` |
 | `private_key_block` | `-----BEGIN (?:RSA \|EC \|DSA \|OPENSSH \|ENCRYPTED )?PRIVATE KEY-----` | `********` |
 
 - Unquoted references (`var.x`, `random_password.x.result`) never match, because the pattern requires a quoted literal.
@@ -532,6 +532,13 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D68 | Allow statement: both wildcard conditions true (and Effect known to be Allow) → FAIL; either condition **definitely false** → PASS, even with another part unresolved (same reasoning as D57); otherwise INCONCLUSIVE | §8.3 "FAIL only when" |
 | D69 | `aws_iam_role` is excluded from the runner's existence guard (`result_types`). With an `inline_policy` block (static or `dynamic`) → INCONCLUSIVE "inline role policy not analysed", whatever its existence; without one → no result, even if its `count`/`for_each` is unknown. A type in the control's `resource_types` that has no entry in `policy_attributes` (and is not `aws_iam_role`) → INCONCLUSIVE "not analysed" | §8.3, I14, I15 |
 | D70 | Evidence: `{statement_index, effect, action, resource}` from the deciding statement. `effect` only as `Allow`/`Deny`; `action`/`resource` only as the literal `"*"` (FAIL). PASS and document-level INCONCLUSIVE → `{}`. Explanations name statements by index and never quote document contents (no JSON error text, Sid, Condition or ARNs) | §8.3 evidence allow-list |
+| D71 | `generic_password_assignment` also matches HCL object-attribute forms: a quoted name (`"password" = "…"`) and `:` as the assignment (`{ password : "…" }`). Both are assignments in HCL; missing them would be a false PASS | §8.4 "assigned to names like"; conservative (no false PASS) |
+| D72 | Only `${` excludes a literal (S4, §8.4). A lone `$` (`"pa$$w0rd"`) or a `%{…}` directive does not; such literals match. The draft regex in §4.4 excluded every `$`, which would have hidden `pa$$w0rd`; the table now shows the implemented form | §8.4; conservative |
+| D73 | "Non-empty" means length > 0: a whitespace-only literal (`" "`) matches | §8.4; conservative |
+| D74 | Lines are split on LF only, with a trailing CR stripped, so numbering matches the parser's and CRLF files keep correct line numbers (Python `splitlines()` would also split on form feed, U+2028, …). Comments of every style (`#`, `//`, `/* */`, including multi-line) are scanned because the raw text is scanned | §8.4 |
+| D75 | `resource_address` uses `ScanContext.filename` as given. The caller (the Phase 5 upload pipeline) supplies the **sanitised** filename (§12); the evaluator never sees the raw upload name. No match → one PASS at `<filename>` with the exact §8.4 caveat, evidence `{}`, `source_location = null` | §8.4, §12 |
+| D76 | Results are ordered by line, then by column. A value matched by two sets (e.g. `password = "AKIA…"`) gives one result per set; the same set matching twice on a line gives two results. A private-key block gives one result at its `BEGIN` line. Explanations come from a fixed template ("pattern set X matched at line N; the value is redacted") | §8.4, S7, S8 |
+| D77 | S10 is verified before the Phase 5 pipeline exists: engine results for every implemented seeded control are persisted with `persist_completed_scan` and read back through `GET /api/scans`, `/{id}` and `/{id}/findings`. Every API body, every row of every table and every captured log record (DEBUG and above) is checked for the raw secrets and every source line of 12+ chars. Lines identical to seeded control metadata are excluded, and the exclusion is pinned to exactly one line. Phase 5 will rerun the same assertions through `POST /api/scans` | S10, A14 |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -693,3 +700,15 @@ Three tests for D69 (role with unknown existence) were added **after** the imple
 **Mutation checks** (both reverted):
 - Suffix match instead of exact `"*"` failed 8 tests (I4, I5 and 6 table cases).
 - Treating Deny like Allow failed 4 tests (I2, the heredoc Deny sample, Deny + NotAction, and per-resource results).
+
+## 22. Phase 4 record — `secret_pattern`
+
+Test-first: `tests/unit/evaluators/test_secret_pattern.py` (S1–S9 plus edge cases) and `tests/integration/test_leakage.py` (S10 across results, API, DB and logs, plus the secret half of A14, completing D54) were written and run before the implementation. The first run gave 72 failed and 2 passed; 68 failed with `NotImplementedError: evaluator not implemented: secret_pattern`. The two passes were the engine-results and log leak checks, which pass trivially while the secret control produces nothing.
+
+After implementation (`app/engine/evaluators/secret_pattern.py`, registered in `REGISTRY`), one leak test failed on a false positive: the seeded RDS remediation text contains `publicly_accessible = false`. It was fixed by excluding seed-metadata lines, with a guard test pinning that exclusion to one line. Total: 75 tests.
+
+**Mutation checks** (both reverted):
+- Emitting the raw password instead of `********` failed 21 tests, including the API and DB leak tests.
+- Letting `""` match failed 2 tests (S5).
+
+**Known limit:** the log leak test did not fail under the first mutation, because nothing on the evaluate/persist/serve path logs today. It becomes a real guard once the Phase 5 pipeline logs.
