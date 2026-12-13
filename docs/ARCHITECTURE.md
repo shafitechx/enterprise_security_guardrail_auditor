@@ -123,7 +123,7 @@ class Resource:
 | `bool`, `int`, `float` | unchanged [12] |
 | `None` (`null`) | `Unresolved("null")` [12] (D13) |
 | unquoted string beginning `${` and ending `}` | `Unresolved("reference", ref=(t,n,a))` if it matches `^\$\{([a-z0-9_]+)\.([A-Za-z0-9_-]+)\.([a-z_]+)\}$` and the type is not `var`, `local`, `data` or `module`; otherwise `Unresolved("reference"|"expression")` [3, 4] |
-| `${jsonencode(...)}` | special-cased by `iam_wildcard` only (see §4.3), otherwise `Unresolved("expression")` [5] |
+| `${jsonencode(<inner>)}` | re-parse `tmp = <inner>` (sanitised `parse_value_expression`); an object → `JsonEncoded(document)` normalised recursively; anything else → `Unresolved("expression")` [5] (D35) |
 | quoted string `"..."` | strip the outer quotes → `process_escape_sequences` → if the content contains `${` or `%{` → `Unresolved("interpolation")`, else `str` [3b, 6, 12] |
 | list | element-wise [2] |
 | dict with `__is_block__` | block: drop `__is_block__` and `__comments__`, recurse [1] |
@@ -210,7 +210,7 @@ Cross-field validators: `in`/`not_in` require a list value; `present` inline req
 3. **Attribute value:**
    - `str`: `json.loads`; on failure → INCONCLUSIVE (I11). Heredocs arrive here as plain strings (D10).
    - `Unresolved("interpolation")` → INCONCLUSIVE (I10).
-   - Raw parser value exactly `${jsonencode(<inner>)}` → re-parse `hcl2.loads("tmp = " + inner)`; it must give a dict, which is normalised recursively with the same rules → document; any error → INCONCLUSIVE (I13 uses the proven object form).
+   - `JsonEncoded(document)` (produced by the **normaliser**, D35) → document; `Unresolved("expression")` from a jsonencode that did not re-parse to an object → INCONCLUSIVE (I13 uses the proven object form).
    - Anything else (`data.*.json`, `file()`, `templatefile()`) → INCONCLUSIVE (I9).
 4. **Document:** `Statement` as an object or a list.
    - For each statement: `Effect` missing → INCONCLUSIVE (I12); `Effect` `Unresolved` → INCONCLUSIVE.
@@ -496,6 +496,12 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D31 | Logging policy has two layers: (1) app code logs metadata only; the unhandled-exception handler logs the exception **type** only; (2) `SensitiveDataFilter` on root handlers suppresses any record (message, args, exception, traceback) containing a value registered with `sensitive_values(...)`. Multi-line values such as the full source are also matched line by line (lines ≥ 8 chars). Values < 4 chars are ignored | Phase 1; REQUIREMENTS §7.2, §15 |
 | D32 | Each `create_app(settings)` instance owns its engine and session factory (`app.state`); `get_db` reads from `request.app.state`. Tests build apps with a `tmp_path` DB; `tests/conftest.py` sets `DATABASE_URL` to a temp dir before any app import; `pytest_sessionfinish` fails the run if `./guardrail.db` changed (L13) | Phase 1; REQUIREMENTS §16.2 isolation |
 | D33 | `make dashboard` runs Streamlit with `--server.headless true` | Phase 1 smoke test: without it, Streamlit blocked on an interactive first-run e-mail prompt |
+| D35 | `jsonencode({...})` is resolved in the **normaliser** into `JsonEncoded(document)`, not by `iam_wildcard` reading the raw parser string. Evaluators therefore never see raw python-hcl2 output (enforced by `test_evaluators_never_consume_raw_parser_output`: no `hcl2`/`lark`/`app.engine.parser` imports, no `raw_block`, no `__is_block__`) | Phase 2; Prompt 5 "evaluators must never consume raw output" |
+| D36 | Nested blocks normalise to `Block` (a `dict` subclass); attribute-form objects stay plain `dict`. `dynamic "x"` → `attributes["__dynamic__"] = [DynamicBlock("x")]`, at resource level and inside blocks | Phase 2; D16 needs block vs attribute form; spike items 1, 7 |
+| D37 | `count`/`for_each` are removed from `attributes` and represented only by `existence`. Precedence: duplicate address → `unknown` (even with `count = 0`) > `for_each` → `unknown` > `count`. Only a native int counts as literal: `0` excluded, `≥ 1` yes; negative, float, bool, null, quoted or expression → `unknown` | Phase 2; §7.3, D12, D15; conservative |
+| D38 | `Resource.attributes` and `raw_block` are excluded from `repr`/`str`; `raw_block` is not a dataclass field (absent from `asdict`); `Resource` refuses `pickle` and `deepcopy`; `Unresolved` has only `reason` and `ref`; `JsonEncoded` hides its document from `repr`. `ParsedDocument`/`NormalizedDocument` hold no source text | Phase 2; found by a failing test: the first draft's `repr` exposed literal attribute values |
+| D39 | Any string the parser returns that is neither quoted nor `${…}` → `Unresolved("unsupported")`. A quoted string containing `${` or `%{` before **or** after unescaping (`$${`, `\u0024{`) → `Unresolved("interpolation")` | Phase 2; conservative |
+| D40 | `line` comes only from `ParsedDocument.resource_lines` (lark tree `meta.line`); a resource not in that map, or duplicated, has `line = None`. Nothing is inferred from text | Phase 2; Prompt 5 |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -609,3 +615,9 @@ Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{norma
 |---|---|---|
 | R-D2 | Transitive dependencies are not pinned, so CI may resolve newer sub-dependencies | Accept for P0; if CI diverges, add a `constraints.txt` from `pip freeze` |
 | R-D3 | Starlette 1.10 emits `StarletteDeprecationWarning`: TestClient with `httpx` is deprecated in favour of `httpx2` | Warning only; tests pass. Revisit if a future pin breaks it |
+
+## 17. Phase 2 record
+
+**Implemented:** `app/engine/normalizer.py` (`Resource`, `Unresolved`, `DynamicBlock`, `JsonEncoded`, `Block`, `NormalizedDocument`, `normalize`, `normalize_value`), `parser.parse_value_expression` (sanitised `tmp = <expr>` re-parse), the `app/engine/evaluators/` package placeholder, and the architecture test barring raw parser output from evaluators.
+
+**Contract samples:** `tests/fixtures/parser_contract/` holds copies of all 15 spike inputs. `tests/unit/test_normalizer.py` has one contract test per sample plus a guard test that fails if a sample is added without one.

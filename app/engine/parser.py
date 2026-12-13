@@ -72,6 +72,27 @@ def parse_hcl(text: str) -> ParsedDocument:
     return ParsedDocument(data=data, resource_lines=_resource_lines(text))
 
 
+def parse_value_expression(expression: str) -> Any:
+    """Parse a single HCL value expression via ``tmp = <expression>`` (spike item 5, jsonencode re-parse).
+
+    Returns the raw parser value for ``tmp``. Raises a sanitised ``ParseFailure`` (no position, since the
+    position would refer to the synthetic document) on any error or unexpected shape.
+    """
+    failure = False
+    value: Any = None
+    try:
+        parsed = hcl2.loads("tmp = " + expression, serialization_options=PARSE_OPTIONS)
+        if isinstance(parsed, dict) and set(parsed) == {"tmp"}:
+            value = parsed["tmp"]
+        else:
+            failure = True
+    except Exception:  # noqa: BLE001 — sanitised below
+        failure = True
+    if failure:
+        raise ParseFailure()
+    return value
+
+
 def _token_text(tree: Any) -> str:
     return "".join(str(tok) for tok in tree.scan_values(lambda _v: True))
 

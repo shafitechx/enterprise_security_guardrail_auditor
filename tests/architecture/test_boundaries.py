@@ -69,3 +69,33 @@ def test_app_code_never_executes_code_or_spawns_processes():
 @pytest.mark.parametrize("snippet", ["eval('1')", "exec('x=1')", "import subprocess", "os.system('ls')", "import pickle"])
 def test_execution_checker_detects_violations(snippet):
     assert execution_violations(snippet)
+
+
+FORBIDDEN_EVALUATOR_IMPORTS = ("hcl2", "lark", "app.engine.parser")
+
+
+def evaluator_violations(source: str) -> list[str]:
+    found = [f"import:{m}" for m in imported_modules(source)
+             if any(m == f or m.startswith(f + ".") for f in FORBIDDEN_EVALUATOR_IMPORTS)]
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr in {"raw_block", "_raw_block"}:
+            found.append(f"attr:{node.attr}")
+        if isinstance(node, ast.Constant) and node.value in {"raw_block", "_raw_block", "__is_block__"}:
+            found.append(f"const:{node.value}")
+    return found
+
+
+def test_evaluators_never_consume_raw_parser_output():
+    """Evaluators may not import the parser/hcl2 or read raw_block (REQUIREMENTS §7.2)."""
+    files = _py_files("app/engine/evaluators")
+    assert files, "app/engine/evaluators package missing"
+    problems = {str(p.relative_to(REPO_ROOT)): v for p in files if (v := evaluator_violations(p.read_text()))}
+    assert problems == {}
+
+
+@pytest.mark.parametrize("snippet", [
+    "import hcl2", "from app.engine.parser import parse_hcl", "x = r.raw_block", "getattr(r, 'raw_block')",
+    "from lark import Tree", "v.get('__is_block__')",
+])
+def test_evaluator_checker_detects_violations(snippet):
+    assert evaluator_violations(snippet)

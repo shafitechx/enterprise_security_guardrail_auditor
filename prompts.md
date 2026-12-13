@@ -69,3 +69,13 @@ Architecture and plan approved. Begin Phase 1: repository skeleton, pinned requi
 
 Git: when the full suite passes, commit with the message "build: add project skeleton, configuration, database bootstrap and CI workflow". Show me git log --oneline and git status.
 ```
+
+---
+
+## Prompt 5 — logged at 2026-12-13T18:45:05Z
+
+```text
+Begin Phase 2. Implement the normalised Resource model and the explicit Unresolved representation, based only on the recorded spike output. Evaluators must never consume raw python-hcl2 output. Implement the count/for_each rules in §7.3. Store source locations only when the pinned parser demonstrably supplies them; otherwise store null and never invent line numbers. Add parser contract tests for every spike sample, including for_each, literal and conditional count, dynamic blocks, references, lists and nested blocks. Ensure raw_block and source stay in memory only. Run the full suite and show the actual output.
+
+Git: when the full suite passes, commit with the message "feat(engine): add normalised resource model and parser contract tests". Show me git log --oneline.
+```
