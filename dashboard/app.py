@@ -51,11 +51,15 @@ def render_risk_panel(summary: dict[str, Any], key: str) -> None:
     if summary.get("status") == "FAILED":
         st.error(views.error_text(summary.get("error_code") or "FAILED", "The scan failed; no results were stored."))
         return
+    level, verdict = views.assessment_banner(summary)
+    getattr(st, level)(verdict)  # §9: never a "clean" verdict while any control is INCONCLUSIVE (D113)
     gauge_col, side_col = st.columns([3, 2])
     with gauge_col:
         st.plotly_chart(views.risk_gauge(summary), key=f"gauge-{key}", config={"displayModeBar": False})
     with side_col:
-        st.markdown(views.severity_badge_html(summary.get("highest_failed_severity")), unsafe_allow_html=True)
+        inconclusive = (summary.get("outcome_counts") or {}).get("INCONCLUSIVE", 0)
+        st.markdown(views.severity_badge_html(summary.get("highest_failed_severity"), inconclusive),
+                    unsafe_allow_html=True)
         st.metric("Risk score", views.score_text(summary))
         coverage = summary.get("coverage") or {}
         st.metric("Conclusive coverage", coverage.get("display", "–"))
@@ -248,7 +252,8 @@ def page_results(api: ApiClient) -> None:
                 st.markdown(f"**Remediation:** {f['remediation']}")
                 st.code(views.evidence_text(f.get("evidence")) or "{}", language="json")
     elif findings == []:
-        st.success("No findings: no control failed.")
+        level, message = views.no_findings_message(summary)
+        getattr(st, level)(message)
 
 
 def page_history(api: ApiClient) -> None:
@@ -262,6 +267,7 @@ def page_history(api: ApiClient) -> None:
     st.dataframe([{
         "Scan": s["scan_id"], "File": s["filename"], "Policy": (s.get("summary") or {}).get("policy_key"),
         "Status": s["status"], "Risk score": views.score_text(s.get("summary") or {}),
+        "Assessment": views.assessment_label(s.get("summary") or {}, s["status"]),
         "Error": s.get("error_code") or "", "Created (UTC)": s["created_at"],
     } for s in scans], hide_index=True)
     scan_id = _scan_picker(api, "Scan detail", "history-pick")

@@ -330,3 +330,221 @@ Git: make two commits once the full suite passes —
 "docs: complete README and architecture documentation".
 Show me git log --oneline.
 ```
+
+---
+
+## Prompt 16 — logged at 2026-12-13T21:10:08Z
+
+```text
+Act as the Lead Developer and Local Deployment Engineer for GuardRail.
+
+I want to run the completed GuardRail application locally before starting the demo evidence phase.
+
+**Project status:**
+- All five security evaluators are implemented.
+- Scan pipeline, risk scoring, findings and snapshots are implemented.
+- Streamlit dashboard is implemented.
+- Security hardening and README documentation are complete.
+- Current test suite: 910 tests passing.
+- Latest commits are already committed locally.
+- Nothing has been pushed to GitHub.
+
+**Your task: Run the existing application locally.**
+
+### Step 1 — Inspect before executing
+1. Read README.md, CLAUDE.md and the relevant setup documentation.
+2. Inspect the Makefile, .env.example, application configuration, database setup and startup scripts.
+3. Identify the exact commands required to start the FastAPI backend and Streamlit dashboard.
+4. Check whether the virtual environment and dependencies are already available.
+5. Identify any missing configuration or database initialization requirements.
+
+### Step 2 — Prepare the local environment
+1. Reuse the existing `.venv`. Do not recreate it unnecessarily.
+2. Verify installed dependencies.
+3. Check environment variables and `.env` configuration.
+4. If `.env` is missing, prepare it from `.env.example` without overwriting existing user configuration.
+5. Initialize or migrate the database only if required.
+6. Verify that seed data is available.
+7. Do not introduce real credentials or external services.
+
+### Step 3 — Start the application
+1. Start the FastAPI backend using the documented project command.
+2. Start the Streamlit dashboard using the documented project command.
+3. Bind both services to `127.0.0.1` only.
+4. Use separate terminal sessions or another reliable method that keeps both services running.
+5. Do not use `0.0.0.0` or expose the application to the network.
+
+### Step 4 — Verify the running application
+Verify:
+- Backend starts successfully.
+- API health endpoint responds.
+- API documentation opens if enabled.
+- Streamlit dashboard loads successfully.
+- Dashboard can communicate with the API.
+- Policies and controls load correctly.
+- Database connectivity works.
+
+Run only safe, non-destructive checks. Do not modify production-like data or delete existing records.
+
+### Step 5 — Troubleshooting
+If something fails:
+1. Capture the actual error.
+2. Identify its root cause.
+3. Prefer configuration or environment fixes over source-code changes.
+4. Do not change evaluator logic, scoring, security controls, API contracts or database schemas just to make startup work.
+5. If a source-code change is genuinely necessary, explain the reason and show the proposed diff before applying it.
+6. Never weaken or skip existing tests.
+
+### Step 6 — Final report
+Show me:
+- Exact commands used to start the backend and dashboard.
+- Backend URL and dashboard URL.
+- Health-check results.
+- Database status.
+- Any missing configuration or unresolved issues.
+- Actual terminal errors, if any.
+- Whether any files were modified.
+- `git status` and `git diff --stat`.
+
+**Important rules:**
+- Do not push to GitHub.
+- Do not create commits.
+- Do not capture demo screenshots yet.
+- Do not start the presentation phase.
+- Do not claim the application is running unless you have actually verified both services.
+
+My immediate goal is simply to get GuardRail running successfully on my local machine so I can inspect and test it manually.
+```
+
+---
+
+## Prompt 17 — logged at 2026-12-13T22:23:03Z
+
+```text
+Act as the Lead Software Architect, Product Engineer, Senior UI/UX Designer and Quality Assurance Lead for the existing GuardRail project.
+
+We have completed the initial working foundation of GuardRail. We are now entering the product improvement and refinement phase.
+
+IMPORTANT PROJECT RULES:
+
+1. No manual editing by me. You are responsible for all project code, configuration, tests and documentation changes.
+2. Maintain the existing prompts.md file. After every interaction, append my exact prompt chronologically. Never rewrite or fabricate previous prompt history.
+3. Preserve the original project timer. Never reset or backdate it.
+4. Do not restart or recreate the project.
+5. Do not push anything to GitHub unless I explicitly approve.
+6. Do not weaken, delete or skip existing tests.
+7. Preserve the existing architecture, API contracts, security controls, evaluator logic and risk calculations unless a verified defect requires a specific correction.
+8. The dashboard must continue using the FastAPI API boundary.
+9. Do not replace Streamlit with React or another framework without my explicit approval.
+10. Never expose Terraform source, raw_block, secrets or sensitive configuration in the UI, API, database, logs or screenshots.
+
+OUR DELIVERY STRATEGY
+
+PHASE 1 — ENGINEERING FOUNDATION (IMPLEMENTED)
+
+The project already contains:
+- Python-based API-first architecture.
+- FastAPI backend.
+- Terraform parsing and normalisation.
+- Five security evaluators.
+- Control and policy management.
+- Scan orchestration.
+- Findings and risk scoring.
+- Immutable scan snapshots.
+- Security hardening and global redaction.
+- SQLite persistence.
+- Initial Streamlit dashboard.
+- Automated tests and documentation.
+
+Do not assume these components are complete merely because they exist. Verify them against the original requirements.
+
+PHASE 2 — PRODUCT QUALITY AND UI/UX IMPROVEMENT (NEXT)
+
+Our goal is to turn the existing functional application into a professional, self-explanatory enterprise security product.
+
+The product should be understandable and usable by someone who has never seen the project before.
+
+YOUR FIRST TASK — COMPLETE PROJECT AUDIT
+
+Before modifying anything:
+
+1. Inspect the complete repository and original requirements.
+2. Inspect README.md, docs/ARCHITECTURE.md, prompts.md, configuration, tests and existing dashboard implementation.
+3. Compare the actual implementation against all applicable requirements.
+4. Identify missing, incomplete, inconsistent or weakly implemented functionality.
+5. Review all six application screens:
+   - Dashboard
+   - Controls
+   - Policies
+   - New Scan
+   - Results
+   - History
+6. Review the application from the perspective of a first-time user.
+7. Identify confusing labels, unclear workflows, missing explanations, poor navigation, excessive information density, weak visual hierarchy and accessibility issues.
+8. Review the current design and propose a consistent professional design system.
+9. Review release hygiene, setup instructions, environment configuration, .gitignore and packaging.
+10. Run the existing full test suite and report the actual result.
+
+FOR THE UI/UX REVIEW, CONSIDER:
+
+- Professional application shell and navigation.
+- Clear page titles, subtitles and contextual descriptions.
+- Consistent typography, spacing, colours and components.
+- Meaningful dashboard KPI cards and charts.
+- Understandable risk scores and severity indicators.
+- Structured results and findings.
+- Expandable evidence and remediation explanations.
+- Clear separation between aggregate control results and resource-level results.
+- Understandable PASS, FAIL, INCONCLUSIVE and NOT_APPLICABLE states.
+- Helpful upload and policy-selection workflow.
+- Search, filtering and sorting where useful.
+- Useful empty, loading, validation, success and error states.
+- Responsive behaviour and accessibility.
+- Helpful guidance so users understand what each page and action does.
+
+DELIVERABLE FROM THIS FIRST TASK
+
+Prepare a complete audit report and proposed implementation roadmap.
+
+The report must contain:
+
+A. Current foundation assessment.
+B. Requirements coverage and missing-points matrix.
+C. Backend and architecture issues, if any.
+D. Security and release-hygiene issues.
+E. UI/UX issues for each of the six screens.
+F. Proposed professional design system.
+G. Proposed improved user journeys.
+H. Prioritised fixes with P0, P1 and P2 classifications.
+I. Testing and verification strategy.
+J. Proposed implementation sequence with approval gates.
+K. A clear distinction between already-completed foundation work and upcoming improvement work.
+
+IMPORTANT:
+
+Do not modify application code, tests, configuration or documentation during this initial audit.
+
+Do not create a new project plan file yet.
+
+Present the complete findings and proposed roadmap to me first. Wait for my approval before implementing the improvement phase.
+
+After approval, you will maintain the plan and all required project files yourself through Claude Code, following the no-manual-edits rule.
+
+At the end of your response, report the actual elapsed time using the existing timer timestamp. If it cannot be verified, state that honestly.
+```
+
+---
+
+## Prompt 18 — logged at 2026-12-13T22:51:41Z
+
+```text
+yes approved, you can start with Step 1
+```
+
+---
+
+## Prompt 19 — logged at 2026-12-13T22:57:34Z
+
+```text
+yes commit it and continue with Step 2
+```

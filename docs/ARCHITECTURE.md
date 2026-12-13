@@ -1,6 +1,6 @@
 # GuardRail — Architecture, Implementation Plan, Risks and Traceability
 
-**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D112) and the phase records (§16–§27) say how.
+**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). **Product improvement phase in progress** (plan and records in §28, approved Prompt 18). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D113) and the phase records (§16–§28) say how.
 **Baseline:** `docs/REQUIREMENTS.md` v1.6.2, the source of truth. It is not edited; deviations and clarifications are recorded in §12 (Decision log).
 **Phase 0 evidence:** `spikes/README.md` and `spikes/results/*.json` (commit `375cd4b`)
 
@@ -582,6 +582,7 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D110 | The upload handler closes its file and **every** file part of the form in a `finally`, on success, on validation and parse errors and on the two-files rejection. It does not rely on the framework's teardown. The uploaded file name is display data only (D7): no filesystem path is ever built from it, and the only buffer is Starlette's anonymous `SpooledTemporaryFile` (assumption 3). The app itself needs no temp file, so §7's "generated temp names" is satisfied by having none | §7 upload rules, §15 path traversal |
 | D111 | Global redaction (`scrub_text`) also masks the value of a secret-named assignment inside free text (`password = "x"`, `api_key: x` → `password = ********`). It uses the same name pattern as evidence keys. Found in the Phase 8 pass: before this, a careless evaluator explanation could carry such a value through the runner. Built-in evaluators never did (their explanations are fixed templates) | §15 global redaction |
 | D112 | The README documents configuration by who actually reads it. `.env` is read only by the API (`DATABASE_URL`, `MAX_UPLOAD_BYTES`). The dashboard reads `API_BASE_URL` from the process environment. Bind host/port are Make variables (`API_HOST`/`API_PORT`, `DASH_HOST`/`DASH_PORT`). `.env.example` names the dashboard bind `DASHBOARD_HOST`/`DASHBOARD_PORT`, and `test_env_example_documents_required_variables` pins that name. It is documentation only and is left unchanged in this docs-only step; the mismatch is reported to the user | §19 README |
+| D113 | Dashboard verdict (fixes a §9 gap found in the Prompt 17 audit: `ambiguous.tf`, with 8 of 10 controls INCONCLUSIVE and none failed, was shown with a green "No failed controls" badge and a green "No findings: no control failed" message). Every risk panel now opens with one plain-language verdict from `views.assessment_banner`: any FAIL → error ("x control(s) failed", plus a note when some are also INCONCLUSIVE); otherwise any INCONCLUSIVE → warning "Incomplete assessment: this is not a clean result"; otherwise any PASS → success; otherwise info "Nothing was assessed". With nothing failed but INCONCLUSIVE controls present, the severity badge is amber and reads "No failed controls · assessment incomplete", the gauge bar is never the good-green, and the gauge title says "partial: x of y controls conclusive". The empty-findings message is a warning, not a success, in that case. History gains an "Assessment" column with the same rules. Presentation only: scores, outcomes, API and evaluators are unchanged | §9, §10, §14.2 |
 
 ## 13. Traceability — Appendix A
 
@@ -870,3 +871,43 @@ Each item was checked against the code and confirmed by named tests. Every test 
 - the GitHub Actions run (first push at Step 15);
 - the presentation;
 - the "Tagle Tag summary" (Q1 is still undefined).
+
+## 28. Product improvement phase — plan and records
+
+Approved in Prompt 18 on the basis of the Prompt 17 audit. The foundation (Phases 0–8) is unchanged. These steps improve correctness of presentation, usability, accessibility and release hygiene. Rules that apply throughout:
+- Streamlit stays, and the dashboard reaches the backend only through `dashboard/api_client.py`.
+- Evaluators, risk calculation, API contracts and the schema stay unchanged unless a verified defect requires a change, and that change is approved first.
+- No test is weakened.
+- Each step ends with a full-suite run. It is committed only with a commit message the user has approved. Nothing is pushed.
+
+| Step | Scope | Audit items | Status |
+|---|---|---|---|
+| PI-1 | §9 verdict: an INCONCLUSIVE scan is never presented as clean | P0-1 | Implemented (D113) |
+| PI-2 | Design-system foundation: theme, accessible status/severity colours (≥ 4.5:1, tested), `dashboard/ui.py` components with escaped HTML, grouped navigation, page headers and help text, no § references in the UI | P1-1, P1-7 | Planned |
+| PI-3 | New Scan and Results: persistent result, spinner, policy preview and upload rules; Results tabs (Findings / Control outcomes / Resource results / Score), findings shown once, evidence as a key/value table, filters | P1-4, P1-5 | Planned |
+| Gate A | User review in a browser | | |
+| PI-4 | Controls and Policies: no ARCHIVED in the status list, archive confirmation, correct archived-control text; archived controls left out of the policy picker; key-format hint; warning when a policy has no ACTIVE control | P1-2, P1-3 | Planned |
+| PI-5 | Dashboard and History: KPI cards, fallback to the latest completed scan, getting-started empty state; History filters, readable snapshot, formatted timestamps | P1-6, P1-8 | Planned |
+| Gate B | User review in a browser | | |
+| PI-6 | Hygiene and docs: `.env.example` (`MAX_UPLOAD_BYTES` commented out; DASH/DASHBOARD naming), README, decisions | P1-9 | Planned |
+| PI-7 | P2 items the user selects (failure reason for FAILED scans, one shared HTTP client, weight cap in the UI, create-control UI, LICENSE, packaging, `make run`) | P2-1…P2-7 | Awaiting selection |
+
+Open decisions, left to the user: commit messages for each step; LICENSE (none until chosen). The navigation approach is settled in PI-2: keep the `page` session key, so existing screen tests stay valid.
+
+### PI-1 record — §9 verdict (D113)
+
+- **Defect:** in the Prompt 17 audit, a scan of `ambiguous.tf` under AWS-PRODUCTION (2 PASS, 8 INCONCLUSIVE) showed a green "No failed controls" badge and a green "No findings: no control failed" message with score 0. That contradicts §9.
+- **Change:** `dashboard/views.py` gains `assessment_banner`, `assessment_label` and `no_findings_message`. `severity_badge_html` and `risk_gauge` take the INCONCLUSIVE count into account. `dashboard/app.py` shows the verdict on every risk panel (Dashboard, New Scan, Results), uses the new empty-findings message, and adds the History "Assessment" column. No backend file changed.
+- **Tests:** in `tests/unit/test_dashboard_views.py`:
+  - `test_assessment_banner_states`
+  - `test_any_inconclusive_control_is_never_presented_as_clean`
+  - `test_clean_scan_keeps_the_success_presentation`
+  - `test_gauge_title_says_partial_when_any_control_is_inconclusive`
+  - `test_assessment_label`
+
+  In `tests/integration/test_dashboard_app.py`:
+  - `test_dashboard_marks_an_inconclusive_scan_as_incomplete_not_clean`
+  - `test_results_for_an_inconclusive_scan_do_not_say_clean`
+  - `test_clean_and_failing_scans_get_their_own_verdicts`
+  - `test_history_shows_a_verdict_per_scan`
+- **Sensitivity check** (reverted): with the INCONCLUSIVE branches disabled, 10 tests failed.

@@ -288,3 +288,48 @@ def test_history_lists_scans_and_shows_saved_snapshot(api_url, client):
     snapshot = json.loads(snapshot) if isinstance(snapshot, str) else snapshot
     assert snapshot["schema_version"] == "1" and snapshot["source"]["filename"] == "insecure.tf"
     assert "hunter2-fake-insecure" not in everything_shown(at)
+
+
+# ----------------------------------------------------------------------------- §9: INCONCLUSIVE is never "clean" (D113)
+
+def _alerts(at: AppTest, kind: str) -> list[str]:
+    return [str(e.value) for e in getattr(at, kind)]
+
+
+def test_dashboard_marks_an_inconclusive_scan_as_incomplete_not_clean(api_url, client):
+    scan(client, "ambiguous.tf")  # 2 PASS, 8 INCONCLUSIVE, 0 FAIL under AWS-PRODUCTION (expected_results.json)
+    at = open_page("Dashboard")
+    assert _alerts(at, "success") == []
+    assert any(w.startswith("**Incomplete assessment: this is not a clean result.**") and "8 of 10" in w
+               for w in _alerts(at, "warning"))
+    text = everything_shown(at)
+    assert "No failed controls · assessment incomplete" in text
+    (gauge,) = gauges(at)
+    assert gauge["data"][0]["title"]["text"] == "Risk score (partial: 2 of 10 controls conclusive)"
+
+
+def test_results_for_an_inconclusive_scan_do_not_say_clean(api_url, client):
+    scan_id = scan(client, "ambiguous.tf")
+    at = open_page("Results", scan_id=scan_id)
+    assert _alerts(at, "success") == []
+    assert ("No findings, because no control failed. 8 control(s) are INCONCLUSIVE, so this is not a clean result."
+            in _alerts(at, "warning"))
+
+
+def test_clean_and_failing_scans_get_their_own_verdicts(api_url, client):
+    secure = scan(client, "secure.tf")
+    at = open_page("Results", scan_id=secure)
+    assert any(s.startswith("**All 10 applicable control(s) passed.**") for s in _alerts(at, "success"))
+    assert "No findings: no control failed." in _alerts(at, "success")
+    insecure = scan(client, "insecure.tf")
+    at = open_page("Results", scan_id=insecure)
+    assert any(e.startswith("**10 control(s) failed.**") for e in _alerts(at, "error"))
+    assert _alerts(at, "success") == []
+
+
+def test_history_shows_a_verdict_per_scan(api_url, client):
+    for fixture in ("secure.tf", "ambiguous.tf", "insecure.tf"):
+        scan(client, fixture)
+    table = open_page("History").dataframe[0].value
+    assert list(table["Assessment"]) == ["Findings (10 failed)", "Incomplete (8 inconclusive)",
+                                         "Clean (all applicable passed)"]

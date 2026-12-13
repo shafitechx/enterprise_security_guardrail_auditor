@@ -190,3 +190,61 @@ def test_list_controls_drops_empty_filters():
         return httpx.Response(200, json=[])
     _client(handler).list_controls(name="ssh", severity="", status=None)
     assert seen["query"] == {"name": "ssh"}
+
+
+# ----------------------------------------------------------------------------- assessment verdict (§9, D113)
+
+def _summary(fail=0, inc=0, ok=0, na=0, severity="None"):
+    return {"outcome_counts": {"FAIL": fail, "INCONCLUSIVE": inc, "PASS": ok, "NOT_APPLICABLE": na},
+            "highest_failed_severity": severity, "risk_score": 0.0 if (fail or ok) else None,
+            "coverage": {"conclusive": fail + ok, "applicable": fail + ok + inc}}
+
+
+@pytest.mark.parametrize(("counts", "level", "phrase"), [
+    ({"fail": 2, "severity": "HIGH"}, "error", "2 control(s) failed"),
+    ({"fail": 1, "inc": 3, "severity": "CRITICAL"}, "error", "assessment is also incomplete"),
+    ({"inc": 8, "ok": 2}, "warning", "Incomplete assessment: this is not a clean result"),
+    ({"inc": 1}, "warning", "1 of 1 applicable control(s)"),
+    ({"ok": 10}, "success", "All 10 applicable control(s) passed"),
+    ({"ok": 3, "na": 7}, "success", "7 control(s) had no in-scope resource"),
+    ({"na": 4}, "info", "Nothing was assessed"),
+])
+def test_assessment_banner_states(counts, level, phrase):
+    got_level, text = views.assessment_banner(_summary(**counts))
+    assert got_level == level and phrase in text
+
+
+@pytest.mark.parametrize("inc", [1, 8])
+@pytest.mark.parametrize("ok", [0, 2, 10])
+def test_any_inconclusive_control_is_never_presented_as_clean(inc, ok):
+    """REQUIREMENTS §9: "A scan containing any INCONCLUSIVE control is never presented as fully clean"."""
+    summary = _summary(inc=inc, ok=ok)
+    assert views.assessment_banner(summary)[0] != "success"
+    assert views.no_findings_message(summary)[0] != "success"
+    assert views.assessment_label(summary).startswith("Incomplete")
+    badge = views.severity_badge_html("None", inc)
+    assert "assessment incomplete" in badge and views.SEVERITY_COLORS["None"] not in badge
+    assert views.risk_gauge(summary).data[0].gauge.bar.color != views.SEVERITY_COLORS["None"]
+
+
+def test_clean_scan_keeps_the_success_presentation():
+    summary = _summary(ok=10)
+    assert views.no_findings_message(summary) == ("success", "No findings: no control failed.")
+    assert views.severity_badge_html("None", 0).count("assessment incomplete") == 0
+    assert views.assessment_label(summary) == "Clean (all applicable passed)"
+
+
+def test_gauge_title_says_partial_when_any_control_is_inconclusive():
+    assert views.risk_gauge(_summary(ok=2, inc=8)).data[0].title.text == \
+        "Risk score (partial: 2 of 10 controls conclusive)"
+    assert views.risk_gauge(_summary(ok=10)).data[0].title.text == "Risk score"
+
+
+@pytest.mark.parametrize(("summary", "status", "label"), [
+    ({}, "FAILED", "Scan failed"),
+    (_summary(fail=10, severity="CRITICAL"), "COMPLETED", "Findings (10 failed)"),
+    (_summary(fail=1, inc=2, severity="LOW"), "COMPLETED", "Findings (1 failed, 2 inconclusive)"),
+    (_summary(na=3), "COMPLETED", "Nothing assessed"),
+])
+def test_assessment_label(summary, status, label):
+    assert views.assessment_label(summary, status) == label

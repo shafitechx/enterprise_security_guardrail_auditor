@@ -24,6 +24,7 @@ OUTCOME_LABELS = {
 OUTCOME_ICONS = {"FAIL": "✖", "INCONCLUSIVE": "?", "PASS": "✔", "NOT_APPLICABLE": "–"}
 SEVERITY_COLORS = {"CRITICAL": "#dc3c3d", "HIGH": "#f18a59", "MEDIUM": "#fbb315", "LOW": "#8a8a8a", "None": "#0aac23"}
 TRACK_COLOR = "#e7e7e7"
+INCOMPLETE_COLOR = OUTCOME_COLORS["INCONCLUSIVE"]  # amber; carries dark text (10.8:1)
 TEXT_COLOR = "#0b0b0b"
 
 # Every evidence key any evaluator emits (app/engine/evaluators/*). Anything else is dropped.
@@ -103,16 +104,25 @@ def risk_gauge(summary: dict[str, Any]) -> go.Figure:
     score = summary.get("risk_score")
     severity = str(summary.get("highest_failed_severity") or "None")
     na = score is None
+    counts = _counts(summary)
+    title = "Risk score"
+    if counts["INCONCLUSIVE"]:  # §9: a partial assessment is labelled as such on the gauge itself (D113)
+        coverage = summary.get("coverage") or {}
+        title = (f"Risk score (partial: {coverage.get('conclusive', 0)} of {coverage.get('applicable', 0)} "
+                 f"controls conclusive)")
+    bar_color = TRACK_COLOR if na else SEVERITY_COLORS.get(severity, "#8a8a8a")
+    if not na and severity == "None" and counts["INCONCLUSIVE"]:
+        bar_color = INCOMPLETE_COLOR  # never the "good" green when the assessment is incomplete
     fig = go.Figure(go.Indicator(
         mode="gauge" if na else "gauge+number",
         value=0 if na else float(score),
         number={"valueformat": ".0f", "font": {"size": 48, "color": TEXT_COLOR}},
-        title={"text": "Risk score", "font": {"size": 16, "color": TEXT_COLOR}},
+        title={"text": title, "font": {"size": 16, "color": TEXT_COLOR}},
         gauge={
             "shape": "angular",
             "axis": {"range": [0, 100], "tickvals": [0, 25, 50, 75, 100], "tickcolor": "#c2c2c2",
                      "tickfont": {"color": "#5e5e5e"}},
-            "bar": {"color": TRACK_COLOR if na else SEVERITY_COLORS.get(severity, "#8a8a8a"), "thickness": 0.6},
+            "bar": {"color": bar_color, "thickness": 0.6},
             "bgcolor": TRACK_COLOR, "borderwidth": 0,
         },
     ))
@@ -143,11 +153,15 @@ def outcome_chart(outcome_counts: dict[str, int]) -> go.Figure:
     return fig
 
 
-def severity_badge_html(severity: str | None) -> str:
+def severity_badge_html(severity: str | None, inconclusive: int = 0) -> str:
+    """Highest-failed-severity badge. With nothing failed but INCONCLUSIVE controls present it is amber and says
+    the assessment is incomplete: it is never the green "clean" badge (REQUIREMENTS §9, D113)."""
     sev = str(severity or "None")
     label = "No failed controls" if sev == "None" else f"Highest failed severity: {sev}"
     color = SEVERITY_COLORS.get(sev, "#8a8a8a")
     text = TEXT_COLOR if sev in {"MEDIUM"} else "#ffffff"
+    if sev == "None" and inconclusive:
+        label, color, text = "No failed controls · assessment incomplete", INCOMPLETE_COLOR, TEXT_COLOR
     return (f'<span style="display:inline-block;padding:4px 12px;border-radius:12px;background:{color};'
             f'color:{text};font-weight:600">{label}</span>')
 
@@ -191,6 +205,60 @@ def finding_rows(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
         "Severity": f["severity"], "Control": f["control_key"], "Resource": f["resource_address"],
         "Title": f["title"], "Remediation": f["remediation"], "Evidence (redacted)": evidence_text(f.get("evidence")),
     } for f in findings]
+
+
+def _counts(summary: dict[str, Any]) -> dict[str, int]:
+    raw = summary.get("outcome_counts") or {}
+    return {o: int(raw.get(o, 0) or 0) for o in OUTCOME_ORDER}
+
+
+def assessment_banner(summary: dict[str, Any]) -> tuple[str, str]:
+    """Plain-language verdict for a COMPLETED scan: (level, markdown). ``level`` is the Streamlit alert kind
+    (error, warning, success, info). REQUIREMENTS §9: a scan with any INCONCLUSIVE control is never presented as
+    fully clean, so "success" is returned only when nothing failed and nothing is INCONCLUSIVE (D113)."""
+    c = _counts(summary)
+    fail, inc, ok, na = c["FAIL"], c["INCONCLUSIVE"], c["PASS"], c["NOT_APPLICABLE"]
+    applicable = fail + inc + ok
+    if fail:
+        text = (f"**{fail} control(s) failed.** Review the findings and their remediation below.")
+        if inc:
+            text += (f" {inc} more control(s) could not be decided statically (INCONCLUSIVE), so the assessment is "
+                     f"also incomplete.")
+        return "error", text
+    if inc:
+        return "warning", (f"**Incomplete assessment: this is not a clean result.** No control failed, but {inc} of "
+                           f"{applicable} applicable control(s) could not be decided statically (INCONCLUSIVE). "
+                           f"Review their reasons before treating this file as compliant.")
+    if ok:
+        text = f"**All {ok} applicable control(s) passed.**"
+        if na:
+            text += f" {na} control(s) had no in-scope resource in this file (NOT APPLICABLE)."
+        return "success", text + " This describes the declared intent in this one file, not deployed cloud state."
+    return "info", ("**Nothing was assessed.** No control in this policy applies to the resources in this file, so "
+                    "the risk score is N/A.")
+
+
+def assessment_label(summary: dict[str, Any], status: str | None = None) -> str:
+    """Short verdict for tables (History). Same rules as ``assessment_banner``."""
+    if (status or summary.get("status")) == "FAILED":
+        return "Scan failed"
+    c = _counts(summary)
+    if c["FAIL"]:
+        return f"Findings ({c['FAIL']} failed" + (f", {c['INCONCLUSIVE']} inconclusive)" if c["INCONCLUSIVE"] else ")")
+    if c["INCONCLUSIVE"]:
+        return f"Incomplete ({c['INCONCLUSIVE']} inconclusive)"
+    if c["PASS"]:
+        return "Clean (all applicable passed)"
+    return "Nothing assessed"
+
+
+def no_findings_message(summary: dict[str, Any]) -> tuple[str, str]:
+    """Message for an empty findings list: (level, text). Not "success" when anything is INCONCLUSIVE (§9)."""
+    inc = _counts(summary)["INCONCLUSIVE"]
+    if inc:
+        return "warning", (f"No findings, because no control failed. {inc} control(s) are INCONCLUSIVE, so this is "
+                           f"not a clean result.")
+    return "success", "No findings: no control failed."
 
 
 def error_text(code: str, message: str) -> str:
