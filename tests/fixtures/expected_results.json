@@ -1,0 +1,98 @@
+{
+  "_meta": {
+    "description": "Golden results for tests/fixtures/{secure,insecure,ambiguous}.tf (REQUIREMENTS 16.1). Derived by hand from Appendix A rows and the evaluator rules (sections 7-10), not by running the code. 'rule' cites the row or section that fixes each expected outcome.",
+    "primary_policy": "AWS-PRODUCTION",
+    "upload_filename": "the fixture file name (secret_pattern addresses use it)"
+  },
+  "fixtures": {
+    "secure.tf": {
+      "results": [
+        {"control_key": "TF-AWS-SG-SSH-OPEN", "resource_address": "aws_security_group.web", "outcome": "PASS", "rule": "N12 (443 open), N8 (22 restricted), N11 (egress ignored)"},
+        {"control_key": "TF-AWS-SG-RDP-OPEN", "resource_address": "aws_security_group.web", "outcome": "PASS", "rule": "N12/N22 (3389 not exposed)"},
+        {"control_key": "TF-AWS-IAM-WILDCARD", "resource_address": "aws_iam_policy.read_only", "outcome": "PASS", "rule": "I5 (no wildcard; jsonencode object form proven in Phase 0)"},
+        {"control_key": "TF-AWS-IAM-WILDCARD", "resource_address": "aws_iam_policy.deny_all", "outcome": "PASS", "rule": "I2 (Deny never fails)"},
+        {"control_key": "TF-GENERIC-SECRET", "resource_address": "secure.tf", "outcome": "PASS", "source_location": null, "rule": "S3 (reference), S9 (no match, caveat)"},
+        {"control_key": "TF-AWS-RDS-PUBLIC", "resource_address": "aws_db_instance.db", "outcome": "PASS", "rule": "A2"},
+        {"control_key": "TF-AWS-EBS-ENCRYPT", "resource_address": "aws_ebs_volume.data", "outcome": "PASS", "rule": "A6"},
+        {"control_key": "TF-AWS-S3-PUBLIC-BLOCK", "resource_address": "aws_s3_bucket.logs", "outcome": "PASS", "rule": "B2 (.id reference, all flags true)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-ACL", "resource_address": "aws_s3_bucket.logs", "outcome": "PASS", "rule": "B17 (.bucket reference, acl private)"},
+        {"control_key": "TF-AWS-S3-ENCRYPT-INTENT", "resource_address": "aws_s3_bucket.logs", "outcome": "PASS", "rule": "B21 (companion by literal name)"},
+        {"control_key": "TF-AWS-CLOUDTRAIL", "resource_address": "aws_cloudtrail.main", "outcome": "PASS", "rule": "A9"}
+      ],
+      "aggregates": {
+        "TF-AWS-SG-SSH-OPEN": "PASS", "TF-AWS-SG-RDP-OPEN": "PASS", "TF-AWS-IAM-WILDCARD": "PASS",
+        "TF-GENERIC-SECRET": "PASS", "TF-AWS-RDS-PUBLIC": "PASS", "TF-AWS-EBS-ENCRYPT": "PASS",
+        "TF-AWS-S3-PUBLIC-BLOCK": "PASS", "TF-AWS-S3-PUBLIC-ACL": "PASS", "TF-AWS-S3-ENCRYPT-INTENT": "PASS",
+        "TF-AWS-CLOUDTRAIL": "PASS"
+      },
+      "findings": 0,
+      "scores": {
+        "AWS-PRODUCTION": {"numerator": 0, "denominator": 64, "risk_score": 0.0, "risk_score_display": 0, "highest_failed_severity": "None", "coverage": "10 of 10 applicable controls conclusively assessed"},
+        "AWS-BASELINE":   {"numerator": 0, "denominator": 40, "risk_score": 0.0, "risk_score_display": 0, "highest_failed_severity": "None", "coverage": "4 of 4 applicable controls conclusively assessed"},
+        "AWS-STORAGE":    {"numerator": 0, "denominator": 17, "risk_score": 0.0, "risk_score_display": 0, "highest_failed_severity": "None", "coverage": "4 of 4 applicable controls conclusively assessed"}
+      }
+    },
+    "insecure.tf": {
+      "results": [
+        {"control_key": "TF-AWS-SG-SSH-OPEN", "resource_address": "aws_security_group.ssh_open", "outcome": "FAIL", "rule": "N1"},
+        {"control_key": "TF-AWS-SG-SSH-OPEN", "resource_address": "aws_security_group.all_open", "outcome": "FAIL", "rule": "N4 (protocol -1, ports 0/0), N2 (::/0)"},
+        {"control_key": "TF-AWS-SG-RDP-OPEN", "resource_address": "aws_security_group.ssh_open", "outcome": "PASS", "rule": "N22 (only 22 open)"},
+        {"control_key": "TF-AWS-SG-RDP-OPEN", "resource_address": "aws_security_group.all_open", "outcome": "FAIL", "rule": "N4 (-1 = all ports)"},
+        {"control_key": "TF-AWS-IAM-WILDCARD", "resource_address": "aws_iam_policy.admin", "outcome": "FAIL", "rule": "I1 (literal JSON)"},
+        {"control_key": "TF-GENERIC-SECRET", "resource_address": "insecure.tf:4", "outcome": "FAIL", "source_location": "4", "pattern_set": "aws_access_key", "masked_value": "AKIA****************", "rule": "S1, S6 (comment)"},
+        {"control_key": "TF-GENERIC-SECRET", "resource_address": "insecure.tf:37", "outcome": "FAIL", "source_location": "37", "pattern_set": "generic_password_assignment", "masked_value": "********", "rule": "S2"},
+        {"control_key": "TF-AWS-RDS-PUBLIC", "resource_address": "aws_db_instance.public_db", "outcome": "FAIL", "rule": "A1, A14 (password is a separate secret FAIL)"},
+        {"control_key": "TF-AWS-EBS-ENCRYPT", "resource_address": "aws_ebs_volume.unencrypted", "outcome": "FAIL", "rule": "A7 (on_missing FAIL)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-BLOCK", "resource_address": "aws_s3_bucket.public", "outcome": "FAIL", "rule": "B1 (on_missing)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-BLOCK", "resource_address": "aws_s3_bucket.assets", "outcome": "FAIL", "rule": "B3 (.bucket reference, one flag false)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-ACL", "resource_address": "aws_s3_bucket.public", "outcome": "FAIL", "rule": "B15 (legacy inline acl)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-ACL", "resource_address": "aws_s3_bucket.assets", "outcome": "FAIL", "rule": "B19/B17 (companion acl public-read-write)"},
+        {"control_key": "TF-AWS-S3-ENCRYPT-INTENT", "resource_address": "aws_s3_bucket.public", "outcome": "FAIL", "rule": "B22 (on_missing)"},
+        {"control_key": "TF-AWS-S3-ENCRYPT-INTENT", "resource_address": "aws_s3_bucket.assets", "outcome": "PASS", "rule": "B21 (companion by literal name)"},
+        {"control_key": "TF-AWS-CLOUDTRAIL", "resource_address": "aws_cloudtrail.trail", "outcome": "FAIL", "rule": "A8"}
+      ],
+      "aggregates": {
+        "TF-AWS-SG-SSH-OPEN": "FAIL", "TF-AWS-SG-RDP-OPEN": "FAIL", "TF-AWS-IAM-WILDCARD": "FAIL",
+        "TF-GENERIC-SECRET": "FAIL", "TF-AWS-RDS-PUBLIC": "FAIL", "TF-AWS-EBS-ENCRYPT": "FAIL",
+        "TF-AWS-S3-PUBLIC-BLOCK": "FAIL", "TF-AWS-S3-PUBLIC-ACL": "FAIL", "TF-AWS-S3-ENCRYPT-INTENT": "FAIL",
+        "TF-AWS-CLOUDTRAIL": "FAIL"
+      },
+      "findings": 14,
+      "scores": {
+        "AWS-PRODUCTION": {"numerator": 64, "denominator": 64, "risk_score": 100.0, "risk_score_display": 100, "highest_failed_severity": "CRITICAL", "coverage": "10 of 10 applicable controls conclusively assessed"},
+        "AWS-BASELINE":   {"numerator": 40, "denominator": 40, "risk_score": 100.0, "risk_score_display": 100, "highest_failed_severity": "CRITICAL", "coverage": "4 of 4 applicable controls conclusively assessed"},
+        "AWS-STORAGE":    {"numerator": 17, "denominator": 17, "risk_score": 100.0, "risk_score_display": 100, "highest_failed_severity": "HIGH", "coverage": "4 of 4 applicable controls conclusively assessed"}
+      }
+    },
+    "ambiguous.tf": {
+      "results": [
+        {"control_key": "TF-AWS-SG-SSH-OPEN", "resource_address": "aws_security_group.dynamic_rules", "outcome": "INCONCLUSIVE", "rule": "N15 (dynamic ingress)"},
+        {"control_key": "TF-AWS-SG-SSH-OPEN", "resource_address": "aws_security_group_rule.ssh", "outcome": "INCONCLUSIVE", "rule": "N18 (unsupported rule resource)"},
+        {"control_key": "TF-AWS-SG-RDP-OPEN", "resource_address": "aws_security_group.dynamic_rules", "outcome": "INCONCLUSIVE", "rule": "N15"},
+        {"control_key": "TF-AWS-SG-RDP-OPEN", "resource_address": "aws_security_group_rule.ssh", "outcome": "INCONCLUSIVE", "rule": "N18 (rule resources are never analysed)"},
+        {"control_key": "TF-AWS-IAM-WILDCARD", "resource_address": "aws_iam_policy.generated", "outcome": "INCONCLUSIVE", "rule": "8.3 (jsonencode with a for expression is not a proven form)"},
+        {"control_key": "TF-AWS-IAM-WILDCARD", "resource_address": "aws_iam_policy.from_document", "outcome": "INCONCLUSIVE", "rule": "I9"},
+        {"control_key": "TF-AWS-IAM-WILDCARD", "resource_address": "aws_iam_role.app", "outcome": "INCONCLUSIVE", "rule": "I14"},
+        {"control_key": "TF-GENERIC-SECRET", "resource_address": "ambiguous.tf", "outcome": "PASS", "source_location": null, "rule": "S4 (interpolated), S9"},
+        {"control_key": "TF-AWS-RDS-PUBLIC", "resource_address": "aws_db_instance.maybe_public", "outcome": "INCONCLUSIVE", "rule": "A4 (var reference)"},
+        {"control_key": "TF-AWS-EBS-ENCRYPT", "resource_address": "aws_ebs_volume.conditional", "outcome": "INCONCLUSIVE", "rule": "A12 (conditional count)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-BLOCK", "resource_address": "aws_s3_bucket.env_logs", "outcome": "INCONCLUSIVE", "rule": "B11 (interpolated name + orphan literal companion)"},
+        {"control_key": "TF-AWS-S3-PUBLIC-ACL", "resource_address": "aws_s3_bucket.env_logs", "outcome": "PASS", "rule": "B16 (no inline acl, no ACL companion; orphan rule is per companion type)"},
+        {"control_key": "TF-AWS-S3-ENCRYPT-INTENT", "resource_address": "aws_s3_bucket.env_logs", "outcome": "INCONCLUSIVE", "rule": "B8 (unresolved companion turns on_missing FAIL INCONCLUSIVE)"},
+        {"control_key": "TF-AWS-CLOUDTRAIL", "resource_address": "aws_cloudtrail.per_region", "outcome": "INCONCLUSIVE", "rule": "A13 (for_each)"}
+      ],
+      "aggregates": {
+        "TF-AWS-SG-SSH-OPEN": "INCONCLUSIVE", "TF-AWS-SG-RDP-OPEN": "INCONCLUSIVE", "TF-AWS-IAM-WILDCARD": "INCONCLUSIVE",
+        "TF-GENERIC-SECRET": "PASS", "TF-AWS-RDS-PUBLIC": "INCONCLUSIVE", "TF-AWS-EBS-ENCRYPT": "INCONCLUSIVE",
+        "TF-AWS-S3-PUBLIC-BLOCK": "INCONCLUSIVE", "TF-AWS-S3-PUBLIC-ACL": "PASS", "TF-AWS-S3-ENCRYPT-INTENT": "INCONCLUSIVE",
+        "TF-AWS-CLOUDTRAIL": "INCONCLUSIVE"
+      },
+      "findings": 0,
+      "scores": {
+        "AWS-PRODUCTION": {"numerator": 0, "denominator": 15, "risk_score": 0.0, "risk_score_display": 0, "highest_failed_severity": "None", "coverage": "2 of 10 applicable controls conclusively assessed"},
+        "AWS-BASELINE":   {"numerator": 0, "denominator": 10, "risk_score": 0.0, "risk_score_display": 0, "highest_failed_severity": "None", "coverage": "1 of 4 applicable controls conclusively assessed"},
+        "AWS-STORAGE":    {"numerator": 0, "denominator": 5, "risk_score": 0.0, "risk_score_display": 0, "highest_failed_severity": "None", "coverage": "1 of 4 applicable controls conclusively assessed"}
+      }
+    }
+  }
+}

@@ -294,3 +294,16 @@ Git: when the full suite passes, commit with the message:
 
 Show me `git log --oneline` and `git status`.
 ```
+
+---
+
+## Prompt 13 — logged at 2026-12-13T20:05:09Z
+
+```text
+Begin Phase 6. Create tests/fixtures/secure.tf, insecure.tf and ambiguous.tf plus expected_results.json, following §16.1. insecure.tf must make every seeded control FAIL at least once; secure.tf must make every applicable control PASS; ambiguous.tf must include unresolved var references, conditional count, for_each, a dynamic ingress block, an unsupported jsonencode form, an aws_security_group_rule, an aws_iam_role inline_policy and a data.aws_iam_policy_document reference. Use only AWS documented example keys or obviously fake secrets. Derive expected_results.json from Appendix A and the rules, not from running the code. Then add the golden-file tests and produce a coverage report listing every Appendix A row ID and the test that covers it; any uncovered row is a failure to fix. Do not weaken, skip or delete tests. Show the exact command and actual output.
+
+Git: make two commits once the full suite passes —
+"test(fixtures): add secure, insecure and ambiguous Terraform fixtures with expected results" (fixtures, expected_results.json and prompts.md), then
+"test(golden): add golden-file tests and Appendix A coverage report".
+Show me git log --oneline.
+```
