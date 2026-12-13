@@ -135,3 +135,27 @@ Git: make two commits once the full suite passes:
 
 Show me `git log --oneline` and `git status`.
 ```
+
+---
+
+## Prompt 9 — logged at 2026-12-13T19:12:27Z
+
+```text
+Implement the `iam_wildcard` evaluator exactly as specified in `docs/REQUIREMENTS.md` §8.3, with its typed parameter schema registered in the evaluator registry.
+
+First write one unit test per Appendix A row I1–I15, with the row ID in the test name, plus any additional edge cases the section requires. Then implement the evaluator so they pass.
+
+Evidence must use the allow-listed fields for this evaluator and pass through the global redaction pass. Add an assertion that no source text or secret value appears in results.
+
+Pay particular attention to Allow versus Deny, wildcard matching, string/list forms, NotAction, literal JSON, supported jsonencode forms proven in Phase 0, heredoc interpolation, and unsupported aws_iam_role inline policies.
+
+Do not add behaviour the section does not specify; if something is unspecified, apply the conservative rule in `CLAUDE.md` and record it.
+
+Run the full suite and show the actual output.
+
+Git: make two commits once the full suite passes:
+1. `test(engine): add iam_wildcard tests for Appendix A rows I1–I15` (the test files and prompts.md).
+2. `feat(engine): implement iam_wildcard evaluator` (the implementation).
+
+Show me `git log --oneline` and `git status`.
+```
