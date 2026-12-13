@@ -111,3 +111,27 @@ Git: make two commits once the full suite passes:
 
 Show me `git log --oneline` and `git status`.
 ```
+
+---
+
+## Prompt 8 — logged at 2026-12-13T19:08:52Z
+
+```text
+Implement the `network_exposure` evaluator exactly as specified in `docs/REQUIREMENTS.md` §8.2, with its typed parameter schema registered in the evaluator registry.
+
+First write one unit test per Appendix A row N1–N22, with the row ID in the test name, plus any additional edge cases the section requires. Then implement the evaluator so they pass.
+
+Evidence must use the allow-listed fields for this evaluator and pass through the global redaction pass. Add an assertion that no source text or secret value appears in results.
+
+Pay particular attention to IPv4/IPv6 unrestricted CIDRs, protocol -1, port overlap, invalid CIDRs, dynamic ingress blocks, unsupported standalone security group rule resources, and within-resource FAIL precedence.
+
+Do not add behaviour the section does not specify; if something is unspecified, apply the conservative rule in `CLAUDE.md` and record it.
+
+Run the full suite and show the actual output.
+
+Git: make two commits once the full suite passes:
+1. `test(engine): add network_exposure tests for Appendix A rows N1–N22` (the test files and prompts.md).
+2. `feat(engine): implement network_exposure evaluator` (the implementation).
+
+Show me `git log --oneline` and `git status`.
+```
