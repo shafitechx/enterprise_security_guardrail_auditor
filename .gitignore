@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Local data — never commit
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+uploads/
+.env
+
+# Session / editor
+.session_start
+.DS_Store
+.idea/
+.vscode/
+.streamlit/secrets.toml

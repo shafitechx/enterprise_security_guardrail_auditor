@@ -59,3 +59,13 @@ Git: make two commits —
 "docs(architecture): add architecture, implementation plan, risk register and traceability" (docs/ARCHITECTURE.md and prompts.md).
 Show me git log --oneline, present everything for my approval and stop.
 ```
+
+---
+
+## Prompt 4 — logged at 2026-12-13T18:37:55Z
+
+```text
+Architecture and plan approved. Begin Phase 1: repository skeleton, pinned requirements.txt (including python-multipart), configuration via environment (.env.example with API_BASE_URL, DATABASE_URL, MAX_UPLOAD_BYTES), logging policy that never logs source or secrets, database bootstrap with create_all and check_same_thread=False, .gitignore, Makefile (install, api, dashboard, test), and the parser wrapper with sanitised errors. Bind servers to 127.0.0.1 by default. Add .github/workflows/tests.yml that installs the pinned dependencies on Python 3.12 and runs the full test suite on push (it will first run when we push at the end). Add tests with each component. Run the full suite and report the exact command, exit code, test count and failures. Update docs/ARCHITECTURE.md with any decisions.
+
+Git: when the full suite passes, commit with the message "build: add project skeleton, configuration, database bootstrap and CI workflow". Show me git log --oneline and git status.
+```

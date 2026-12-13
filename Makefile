@@ -1,0 +1,24 @@
+# GuardRail — developer commands. Servers bind to 127.0.0.1 by default.
+PYTHON      ?= python3.12
+VENV        ?= .venv
+BIN         := $(VENV)/bin
+API_HOST    ?= 127.0.0.1
+API_PORT    ?= 8000
+DASH_HOST   ?= 127.0.0.1
+DASH_PORT   ?= 8501
+
+.PHONY: install api dashboard test
+
+install:
+	$(PYTHON) -m venv $(VENV)
+	$(BIN)/pip install --upgrade pip
+	$(BIN)/pip install -r requirements.txt
+
+api:
+	$(BIN)/uvicorn app.main:app --host $(API_HOST) --port $(API_PORT)
+
+dashboard:
+	$(BIN)/streamlit run dashboard/app.py --server.address $(DASH_HOST) --server.port $(DASH_PORT) --server.headless true --browser.gatherUsageStats false
+
+test:
+	$(BIN)/python -m pytest

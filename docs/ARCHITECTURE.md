@@ -1,6 +1,6 @@
 # GuardRail — Architecture, Implementation Plan, Risks and Traceability
 
-**Status:** PROPOSED, awaiting approval (implementation gate, REQUIREMENTS §23.2)
+**Status:** APPROVED (Prompt 4, 2026-12-13). Phase 1 implemented. Later changes are recorded as decisions.
 **Baseline:** `docs/REQUIREMENTS.md` v1.6.2, the source of truth. It is not edited; deviations and clarifications are recorded in §12 (Decision log).
 **Phase 0 evidence:** `spikes/README.md` and `spikes/results/*.json` (commit `375cd4b`)
 
@@ -491,6 +491,12 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D26 | Settings: weights > 0; `max_upload_bytes` 1 … 10,485,760 | prior M10 (upper bound is my choice) |
 | D27 | `GET /api/settings` returns the stored and effective upload limit plus its source (`env` or `db`) | prior M11 |
 | D28 | `POST /api/controls` (API) is never cut; only the create-control UI may be cut | prior C1; needed by L12 |
+| D29 | Starlette `HTTPException`: 404 → `NOT_FOUND`; ≥ 500 → `INTERNAL_ERROR`; other 4xx (e.g. 405) keep their HTTP status with code `VALIDATION_ERROR`. Validation messages list field locations and error types only, never submitted values | Phase 1; the catalogue has no 405 code; no new codes invented |
+| D30 | The git commit for snapshots/health is read from `.git/HEAD`/refs files (or `APP_GIT_COMMIT`), not via `subprocess`. An architecture test forbids `subprocess`, `pickle`, `eval`, `exec`, `os.system` and `popen` anywhere in `app/` | Phase 1; enforces "never executed" structurally |
+| D31 | Logging policy has two layers: (1) app code logs metadata only; the unhandled-exception handler logs the exception **type** only; (2) `SensitiveDataFilter` on root handlers suppresses any record (message, args, exception, traceback) containing a value registered with `sensitive_values(...)`. Multi-line values such as the full source are also matched line by line (lines ≥ 8 chars). Values < 4 chars are ignored | Phase 1; REQUIREMENTS §7.2, §15 |
+| D32 | Each `create_app(settings)` instance owns its engine and session factory (`app.state`); `get_db` reads from `request.app.state`. Tests build apps with a `tmp_path` DB; `tests/conftest.py` sets `DATABASE_URL` to a temp dir before any app import; `pytest_sessionfinish` fails the run if `./guardrail.db` changed (L13) | Phase 1; REQUIREMENTS §16.2 isolation |
+| D33 | `make dashboard` runs Streamlit with `--server.headless true` | Phase 1 smoke test: without it, Streamlit blocked on an interactive first-run e-mail prompt |
+| D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
 
@@ -590,3 +596,16 @@ Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{norma
 5. Secret pattern sets are the named regexes in §4.4. Their behaviour is fixed by S1–S9 tests, not by a claim of completeness.
 6. Single-user, local SQLite; no concurrency guarantees beyond SQLite defaults.
 7. The app version comes from `APP_VERSION` or the `git rev-parse --short HEAD` output computed at startup (read-only; null if unavailable).
+
+## 16. Phase 1 record
+
+**Pinned versions** (`requirements.txt`, direct dependencies, Python 3.12.16): python-hcl2 8.2.0, lark 1.3.1, fastapi 0.168.0, starlette 1.10.0, uvicorn 0.56.0, python-multipart 0.0.34, pydantic 2.14.4, pydantic-settings 2.16.4, SQLAlchemy 2.1.10, streamlit 1.68.0, httpx 0.29.0, pytest 9.2.0. `pip install --dry-run -r requirements.txt` resolved cleanly and `pip check` reported no broken requirements. Transitive dependencies are not pinned; CI resolves them fresh (risk R-D2).
+
+**Implemented:** `app/core/{config,logging,database,errors}.py`, `app/engine/parser.py` (sanitised `ParseFailure`, raised outside the `except` block so `__cause__` and `__context__` are `None`; resource line map from `parses_to_tree`), `app/main.py` (factory + `/health`, create_all in lifespan), `app/version.py`, `dashboard/app.py` (health-check skeleton over HTTP), `Makefile`, `.env.example`, `.gitignore`, `pytest.ini`, `.github/workflows/tests.yml`.
+
+**Additional risks observed**
+
+| ID | Risk | Mitigation |
+|---|---|---|
+| R-D2 | Transitive dependencies are not pinned, so CI may resolve newer sub-dependencies | Accept for P0; if CI diverges, add a `constraints.txt` from `pip freeze` |
+| R-D3 | Starlette 1.10 emits `StarletteDeprecationWarning`: TestClient with `httpx` is deprecated in favour of `httpx2` | Warning only; tests pass. Revisit if a future pin breaks it |
