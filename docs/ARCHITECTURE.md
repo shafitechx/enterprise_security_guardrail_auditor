@@ -524,6 +524,14 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D60 | Protocol: string → lower-case; integer → decimal string (`6` ≡ `"6"`); bool, float, missing or unresolved → unknown. A literal not in `protocols` (e.g. `udp`, `icmp`, `17`, `all`) → condition false → PASS, as §8.2 states | §8.2, N5–N7 |
 | D61 | `dynamic "ingress"` is an INCONCLUSIVE partial combined with the static entries by §7.5 (open static entry + dynamic → FAIL). `dynamic "egress"` is ignored. `ingress = var.x` or a non-empty attribute-form list → INCONCLUSIVE partial; `ingress = []` → no ingress | §8.2, §7.5, D16 |
 | D62 | Evidence is from the deciding entry (the first entry whose outcome equals the resource outcome): `{ingress_index, from_port, to_port, protocol, cidr}`. `protocol` is reported only when it matches the configured list; `cidr` only for a valid unrestricted CIDR. PASS results carry `{}` | §8.2 evidence allow-list |
+| D63 | `iam_wildcard` supported document forms, exactly as the normaliser delivers them (Phase 0): a literal string (quoted JSON or a heredoc **without** `${`/`%{`) parsed with `json.loads`, and `JsonEncoded` from a `jsonencode({...})` object literal. Everything else is INCONCLUSIVE: `Unresolved` (`data.*` → reference; heredoc with interpolation → interpolation; `file()`, `templatefile()`, `jsonencode(var.x)`, `merge(...)` → expression; `var.*`/`local.*` → reference), non-string values, invalid JSON, a document that is not an object, or no `Statement` | §8.3, I9–I11, I13 |
+| D64 | Inside a supported document, `Action`/`Resource` are three-valued: a string equal to `"*"`, or a list with an element equal to `"*"` → true. A string, or a list of only strings, without one → false. An unresolved value, or a non-string literal/element, → unknown. An unresolved element beside a literal `"*"` is still true. Whitespace or other characters (`" *"`, `"**"`, `"*:*"`, `s3:*`, `arn:…:*`) are not wildcards | §8.3 "exactly equal" |
+| D65 | The structure rule (missing `Effect`, `Action`/`NotAction` or `Resource`/`NotResource` → INCONCLUSIVE) applies to **every** statement, Deny included. A complete Deny statement → PASS, with or without `NotAction` | §8.3 literal reading; conservative |
+| D66 | `Effect` must be exactly `"Allow"` or `"Deny"` (case-sensitive, as IAM). Any other literal (`"allow"`, `true`, …) → INCONCLUSIVE; an unresolved Effect → unknown | §8.3; conservative |
+| D67 | `Statement = []` → INCONCLUSIVE (nothing to decide; no vacuous PASS). A non-object statement element → INCONCLUSIVE partial. Resource outcome = §7.5 precedence over its statements, so a malformed statement beside an Allow `*`/`*` still FAILs | §8.3, §7.5; conservative |
+| D68 | Allow statement: both wildcard conditions true (and Effect known to be Allow) → FAIL; either condition **definitely false** → PASS, even with another part unresolved (same reasoning as D57); otherwise INCONCLUSIVE | §8.3 "FAIL only when" |
+| D69 | `aws_iam_role` is excluded from the runner's existence guard (`result_types`). With an `inline_policy` block (static or `dynamic`) → INCONCLUSIVE "inline role policy not analysed", whatever its existence; without one → no result, even if its `count`/`for_each` is unknown. A type in the control's `resource_types` that has no entry in `policy_attributes` (and is not `aws_iam_role`) → INCONCLUSIVE "not analysed" | §8.3, I14, I15 |
+| D70 | Evidence: `{statement_index, effect, action, resource}` from the deciding statement. `effect` only as `Allow`/`Deny`; `action`/`resource` only as the literal `"*"` (FAIL). PASS and document-level INCONCLUSIVE → `{}`. Explanations name statements by index and never quote document contents (no JSON error text, Sid, Condition or ARNs) | §8.3 evidence allow-list |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -675,3 +683,13 @@ Test-first: `tests/unit/evaluators/test_network_exposure.py` (N1–N22 plus 64 e
 **Mutation checks** (both reverted):
 - Replacing the `ipaddress` prefix-length check with string comparison failed 3 tests: N17 `0.0.0.1/0`, `0::/0` and `::1/0`.
 - Letting INCONCLUSIVE dominate FAIL failed 3 tests: N14, open + dynamic, and the leakage test's expected outcomes.
+
+## 21. Phase 4 record — `iam_wildcard`
+
+Test-first: `tests/unit/evaluators/test_iam_wildcard.py` (I1–I15 plus edge cases; 67 tests) was written and run before the implementation. The first run gave 67 failures with `NotImplementedError: evaluator not implemented: iam_wildcard`. After implementation (`app/engine/evaluators/iam_wildcard.py`, registered in `REGISTRY` with `result_types`), all 67 passed.
+
+Three tests for D69 (role with unknown existence) were added **after** the implementation, when the decision was recorded; they passed on first run. Total: 70.
+
+**Mutation checks** (both reverted):
+- Suffix match instead of exact `"*"` failed 8 tests (I4, I5 and 6 table cases).
+- Treating Deny like Allow failed 4 tests (I2, the heredoc Deny sample, Deny + NotAction, and per-resource results).
