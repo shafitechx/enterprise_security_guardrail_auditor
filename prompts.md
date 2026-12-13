@@ -159,3 +159,27 @@ Git: make two commits once the full suite passes:
 
 Show me `git log --oneline` and `git status`.
 ```
+
+---
+
+## Prompt 10 — logged at 2026-12-13T19:16:49Z
+
+```text
+Implement the `secret_pattern` evaluator exactly as specified in `docs/REQUIREMENTS.md` §8.4, with its typed parameter schema registered in the evaluator registry.
+
+First write one unit test per Appendix A row S1–S10, with the row ID in the test name, plus any additional edge cases the section requires. Then implement the evaluator so they pass.
+
+Evidence must use the allow-listed fields for this evaluator and pass through the global redaction pass. Add assertions that the original source text and raw secret values never appear in results, API responses, database rows or logs.
+
+Pay particular attention to comments, multiple matches on the same line, references, empty strings, private-key blocks, AWS key masking and the no-match caveat.
+
+Do not add behaviour the section does not specify; if something is unspecified, apply the conservative rule in `CLAUDE.md` and record it.
+
+Run the full suite and show the actual output.
+
+Git: make two commits once the full suite passes:
+1. `test(engine): add secret_pattern tests for Appendix A rows S1–S10` (the test files and prompts.md).
+2. `feat(engine): implement secret_pattern evaluator` (the implementation).
+
+Show me `git log --oneline` and `git status`.
+```
