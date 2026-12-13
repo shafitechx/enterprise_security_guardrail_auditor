@@ -1,6 +1,6 @@
 # GuardRail — Architecture, Implementation Plan, Risks and Traceability
 
-**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). **Product improvement phase in progress** (plan and records in §28, approved Prompt 18). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D118) and the phase records (§16–§28) say how.
+**Status:** APPROVED (Prompt 4, 2026-12-13). **Implemented through Phase 8** (engine, API, persistence, scan pipeline, fixtures and golden tests, dashboard, security pass). **Product improvement phase in progress** (plan and records in §28, approved Prompt 18). Sections 1–11 are the approved design; where the implementation refined it, the decision log (§12, D1–D119) and the phase records (§16–§28) say how.
 **Baseline:** `docs/REQUIREMENTS.md` v1.6.2, the source of truth. It is not edited; deviations and clarifications are recorded in §12 (Decision log).
 **Phase 0 evidence:** `spikes/README.md` and `spikes/results/*.json` (commit `375cd4b`)
 
@@ -588,6 +588,7 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D116 | Controls and Policies redesign. **Controls:** the filters read "All …" when empty. The selected control is shown first (status and severity pills, description, evaluator, resource types, weight, the policies that use it, remediation), then an "Edit this control" expander. The edit form's status offers only ACTIVE and INACTIVE (`views.control_status_options`). ARCHIVED is reachable only through the archive action, which the API already enforced with `INVALID_STATUS_TRANSITION`; the UI no longer offers a choice that always fails. Risk weight is capped at 1000 in the UI, matching the API schema. A per-evaluator hint names the parameter fields (`ui.PARAMETER_HINTS`), and a test checks it against `app.schemas.evaluator_params`. **Archiving needs an explicit confirmation:** "Archive this control…" leads to a warning that archiving is permanent, then "Yes, archive it" or "Cancel". An ARCHIVED control is read-only, with no form and no archive button. This aligns the UI with its own message. The API still accepts metadata edits on archived controls (§5 does not forbid them); the dashboard simply does not offer them. **Policies:** the table shows control counts, ACTIVE counts and "Ready to scan". The policy being edited shows its status pill and a warning when it has no ACTIVE control. The control picker leaves out ARCHIVED controls unless the policy already contains them (§6, `views.policy_control_options`), so the UI no longer offers a choice that returns `CONTROL_ARCHIVED`. A new policy key is checked locally against `^[A-Z0-9-]{3,64}$` before the API is called. Setting a policy to ARCHIVED requires a confirmation checkbox. An ARCHIVED policy is read-only. All other validation stays with the API, and its structured error is shown as is (D107). After a successful save or archive, the page reruns and shows the message, so the lists are never stale (`flash`) | §5, §6, §14.2 |
 | D117 | Dashboard and History redesign. **Dashboard:** a KPI row, built from existing endpoints, shows scans run (completed / failed to parse), findings in the latest completed scan (the sum of `affected_resources_by_control`, which equals one finding per FAIL result), ACTIVE controls, and policies ready to scan. With no scans, a "Getting started" section has three steps and buttons to Controls, Policies and New Scan, and points to the sample fixtures. When the newest scan FAILED to parse, the Dashboard says so in a warning and shows the **latest completed** scan instead (`views.latest_completed`), titled "Latest completed scan". A failed parse is never shown in place of a result, and never hides the last real one. A "Recent scans" table (5 newest, with the verdict) links to History. No cross-scan score trend is drawn: scores under different policies are not comparable, and scan comparison is P1 (§17). **History:** filters by status, policy and a case-insensitive file-name substring; formatted timestamps. The detail view shows status and verdict pills, and explains a FAILED scan. The snapshot is shown as readable tables: an overview (scan, file, size, SHA-256, policy, skipped controls, default weights, upload limit and its source, app and parser versions) and the controls at scan time next to their **current** weight, severity and status, with "Changed since this scan". That second table makes the §13.1 / §20 step 8 snapshot integrity visible. The raw JSON stays available in an expander. Presentation only: snapshots, scores and API are unchanged | §13.1, §14.2, §20 |
 | D118 | Release hygiene. Resolves the D112 mismatch without renaming anything that existing tests pin: the Makefile accepts `DASHBOARD_HOST`/`DASHBOARD_PORT` (the `.env.example` names) as aliases of `DASH_HOST`/`DASH_PORT`. Precedence: `DASH_*` (command line or environment), then `DASHBOARD_*`, then 127.0.0.1:8501. `MAX_UPLOAD_BYTES` is commented out in `.env.example`, because copying the example used to pin the limit to the environment and silently disable `PUT /api/settings` for it. `.env.example` is grouped by who reads each value (API from `.env`; dashboard and `make` from the environment or command line). The README documents the six redesigned screens, the aliases, the upload-limit precedence and the optional `watchdog`. Tests run `make -n` to prove the defaults, aliases and precedence. A README test keeps its decision-log range equal to the highest D number here. No application code changed | §18, §19, §21 |
+| D119 | Optional items chosen without further input: only those needing no user decision. (1) **One shared HTTP client:** `api_client.shared_client(base_url)` (an `lru_cache`, one `httpx` pool per base URL per process) replaces a new, never-closed client on every rerun (audit C3). (2) **Create-control UI** (§14.2 optional, §4 step 1): a "New control" mode on Controls. The evaluator choice fills in a valid template (`ui.CONTROL_TEMPLATES`; a test creates all five through the API). The key is checked locally; "Use the severity's default weight" omits `risk_weight`, so the API applies the severity default (L12). Everything else is validated by the API, and its error is shown as is. The mode is off by default, so the list/edit view and its tests are unchanged. (3) **`make run`:** both servers in one terminal (`$(MAKE) -j2 api dashboard`), with the same localhost binding. **Not done, awaiting the user:** showing the sanitised parse message for FAILED scans in History (P2-1; this adds a field to the stored summary and API response, so it needs approval under the no-contract-change rule); LICENSE (P2-5; the user's choice); the Starlette `httpx` deprecation warning (P2-7; needs a dependency change, risk R-D3); `pyproject.toml` packaging (not needed for a pinned local app). The UI weight cap (P2-3) was done in D116 | §4, §14.2 |
 
 ## 13. Traceability — Appendix A
 
@@ -895,7 +896,7 @@ Approved in Prompt 18 on the basis of the Prompt 17 audit. The foundation (Phase
 | PI-5 | Dashboard and History: KPI cards, fallback to the latest completed scan, getting-started empty state; History filters, readable snapshot, formatted timestamps | P1-6, P1-8 | Implemented (D117) |
 | Gate B | User review in a browser | | |
 | PI-6 | Hygiene and docs: `.env.example` (`MAX_UPLOAD_BYTES` commented out; DASH/DASHBOARD naming), README, decisions | P1-9 | Implemented (D118) |
-| PI-7 | P2 items the user selects (failure reason for FAILED scans, one shared HTTP client, weight cap in the UI, create-control UI, LICENSE, packaging, `make run`) | P2-1…P2-7 | Awaiting selection |
+| PI-7 | P2 items the user selects (failure reason for FAILED scans, one shared HTTP client, weight cap in the UI, create-control UI, LICENSE, packaging, `make run`) | P2-1…P2-7 | Partly implemented (D119): shared client, create-control UI, `make run`. P2-1, P2-5 and P2-7 await the user |
 
 Open decisions, left to the user: commit messages for each step; LICENSE (none until chosen). The navigation approach is settled in PI-2: keep the `page` session key, so existing screen tests stay valid.
 
@@ -1012,3 +1013,24 @@ Open decisions, left to the user: commit messages for each step; LICENSE (none u
 - **Existing tests:** unchanged. `test_env_example_documents_required_variables` still finds `MAX_UPLOAD_BYTES=` (now in the commented example line). `test_dashboard_is_bound_to_loopback_and_reads_api_base_url` still finds `DASH_HOST   ?= 127.0.0.1`.
 - **Not changed:** a local `.env` created from the old example keeps its uncommented `MAX_UPLOAD_BYTES` line. It is git-ignored user configuration, so it is left for the user.
 - **Open:** LICENSE (user's choice), and the P2 items in PI-7.
+
+### PI-7 record — optional items (D119)
+
+- **Changed:**
+  - `dashboard/api_client.py`: `shared_client` and `create_control`;
+  - `dashboard/app.py`: create-control mode, and `main` uses the shared client;
+  - `dashboard/ui.py`: `CONTROL_TEMPLATES` and `CONTROL_KEY_RULE`;
+  - `dashboard/views.py`: `control_key_problem` and `parse_resource_types`;
+  - `Makefile`: `run`;
+  - `README.md`: `make run`, the create-control screen and the decision range.
+- **Existing tests:** unchanged.
+- **New tests:**
+  - every template is accepted by `POST /api/controls`;
+  - create through the dashboard, with the default weight;
+  - the template follows the evaluator;
+  - local key error, then the API's `INVALID_PARAMETERS`, with nothing created;
+  - cancel;
+  - shared client identity;
+  - `make -n run` starts both servers on 127.0.0.1;
+  - key rule and resource-type parsing.
+- **Sensitivity checks** (reverted): removing the cache, and removing the local key check, each failed its test.

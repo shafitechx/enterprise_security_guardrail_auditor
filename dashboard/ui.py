@@ -171,3 +171,21 @@ GETTING_STARTED = (
     ("3. Scan a Terraform file", "Upload one .tf file. Sample files are in tests/fixtures/: secure.tf, insecure.tf "
      "and ambiguous.tf.", "New Scan", "start-scan"),
 )
+
+# ----------------------------------------------------------------------------- PI-7: create a control (D119)
+
+# A valid starting point per evaluator: (resource_types, parameters_json). Each one is accepted by POST /api/controls
+# as is (a test creates all five through the API); the user edits it before saving.
+CONTROL_TEMPLATES: dict[str, tuple[list[str], dict]] = {
+    "attribute_match": (["aws_db_instance"], {
+        "attribute": "storage_encrypted", "fail_when": {"operator": "not_equals", "value": True},
+        "on_missing": "FAIL"}),
+    "network_exposure": (["aws_security_group"], {"port": 5432, "protocols": ["tcp", "6", "-1"]}),
+    "iam_wildcard": (["aws_iam_policy"], {"policy_attributes": {"aws_iam_policy": "policy"}}),
+    "secret_pattern": (["*"], {"pattern_sets": ["aws_access_key", "private_key_block"]}),
+    "related_resource": (["aws_s3_bucket", "aws_s3_bucket_versioning"], {
+        "anchor_type": "aws_s3_bucket", "inline": None,
+        "companions": [{"type": "aws_s3_bucket_versioning", "kind": "present"}], "on_missing": "FAIL"}),
+}
+CONTROL_KEY_RULE = "3–64 characters: capital letters A–Z, digits 0–9 and hyphens. Key, evaluator and resource " \
+                   "types cannot be changed after creation."

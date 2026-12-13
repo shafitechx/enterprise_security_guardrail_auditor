@@ -60,7 +60,7 @@ flowchart LR
 
 - **Engine** (`app/engine/`): pure Python. It does no I/O and imports no database modules. Evaluators see only the normalised model, never raw parser output, and architecture tests enforce this.
 - **Persistence:** SQLite via SQLAlchemy. It stores scan metadata, SHA-256, byte size, redacted results, findings and the snapshot, but **never** the uploaded source.
-- **Details:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the data flow, normalised model, evaluator registry and parameter schemas, threat boundaries and the decision log (D1–D118).
+- **Details:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the data flow, normalised model, evaluator registry and parameter schemas, threat boundaries and the decision log (D1–D119).
 
 ## Setup
 
@@ -88,6 +88,7 @@ cp .env.example .env      # optional; every default is already local-only
 ```bash
 make api          # FastAPI on http://127.0.0.1:8000 (interactive docs at /docs)
 make dashboard    # Streamlit on http://127.0.0.1:8501, in a second terminal
+make run          # or: both servers in one terminal (Ctrl+C stops both)
 make test         # full pytest suite (uses temporary databases; never touches ./guardrail.db)
 ```
 
@@ -132,7 +133,7 @@ Errors always have the shape `{"error": {"code", "message"}}`, using the error c
 
   A scan with any INCONCLUSIVE control is never presented as clean.
 - **History:** filterable list. Each scan's saved snapshot is shown as readable tables, including each control's weight and status at scan time next to its current values.
-- **Controls:** filter, view, then edit metadata, weight, ACTIVE/INACTIVE status and JSON parameters (with a per-evaluator hint). Archiving asks for confirmation, and archived controls are read-only.
+- **Controls:** filter, view, then edit metadata, weight, ACTIVE/INACTIVE status and JSON parameters (with a per-evaluator hint). Archiving asks for confirmation, and archived controls are read-only. **New control** creates one from a valid per-evaluator template; the evaluator and parameters are always validated by the API, and no custom code or regex is accepted.
 - **Policies:** see which policies are ready to scan; create and edit them. Archived controls cannot be newly added, a new key is checked before saving, and archiving a policy asks for confirmation.
 
 Streamlit may suggest installing `watchdog` for faster reloads while developing. It is optional, and it is not in the pinned requirements.

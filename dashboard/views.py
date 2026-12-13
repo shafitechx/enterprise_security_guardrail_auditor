@@ -565,3 +565,21 @@ def snapshot_control_rows(snapshot: dict[str, Any], current: list[dict[str, Any]
             "Changed since this scan": "Yes" if changed else "No",
         })
     return rows
+
+
+# ----------------------------------------------------------------------------- PI-7: create a control (D119)
+
+CONTROL_KEY_PATTERN = r"^[A-Z0-9-]{3,64}$"
+
+
+def control_key_problem(key: str) -> str | None:
+    import re
+    if re.fullmatch(CONTROL_KEY_PATTERN, key or ""):
+        return None
+    return "Control key must be 3–64 characters using only capital letters A–Z, digits 0–9 and hyphens."
+
+
+def parse_resource_types(text: str) -> list[str]:
+    """'aws_s3_bucket, aws_s3_bucket_acl' → ['aws_s3_bucket', 'aws_s3_bucket_acl'] (order kept, duplicates kept so
+    the API can report them)."""
+    return [t.strip() for t in (text or "").replace("\n", ",").split(",") if t.strip()]

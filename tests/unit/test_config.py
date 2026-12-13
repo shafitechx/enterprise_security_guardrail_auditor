@@ -111,3 +111,13 @@ def test_readme_documents_configuration_and_the_current_decision_log():
     assert "DASHBOARD_HOST" in readme and "max_upload_bytes_source" in readme
     decisions = re.findall(r"^\| D(\d+) \|", (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text(), re.M)
     assert f"(D1–D{max(map(int, decisions))})" in readme
+
+
+def test_make_run_starts_both_servers_on_localhost():
+    import os
+    import subprocess
+
+    out = subprocess.run(["make", "-n", "run"], cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+                         env={k: v for k, v in os.environ.items() if not k.startswith(("DASH", "API_"))}).stdout
+    assert "uvicorn app.main:app --host 127.0.0.1 --port 8000" in out
+    assert "streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501" in out

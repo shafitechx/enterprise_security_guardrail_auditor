@@ -15,7 +15,7 @@ endif
 DASH_HOST   ?= 127.0.0.1
 DASH_PORT   ?= 8501
 
-.PHONY: install api dashboard test
+.PHONY: install api dashboard run test
 
 install:
 	$(PYTHON) -m venv $(VENV)
@@ -27,6 +27,10 @@ api:
 
 dashboard:
 	$(BIN)/streamlit run dashboard/app.py --server.address $(DASH_HOST) --server.port $(DASH_PORT) --server.headless true --browser.gatherUsageStats false
+
+# Both servers in one terminal (Ctrl+C stops both). Same localhost binding as `make api` and `make dashboard`.
+run:
+	$(MAKE) -j2 api dashboard
 
 test:
 	$(BIN)/python -m pytest

@@ -18,7 +18,7 @@ if __package__ in (None, ""):  # `streamlit run dashboard/app.py` executes this 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dashboard import theme, ui, views  # noqa: E402
-from dashboard.api_client import ApiClient, ApiError  # noqa: E402
+from dashboard.api_client import ApiClient, ApiError, api_base_url, shared_client  # noqa: E402
 
 PAGES = ui.PAGES  # workflow order: Dashboard, New Scan, Results, History, Controls, Policies (D114)
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
@@ -152,6 +152,10 @@ def page_controls(api: ApiClient) -> None:
     """Filter the list, view a control, edit it, or archive it after an explicit confirmation (D116)."""
     page_header("Controls")
     show_flash()
+    if st.session_state.get("ctl-create"):
+        render_create_control(api)
+        return
+    st.button("New control", key="ctl-new", on_click=set_create_mode, args=(True,), icon=":material/add:")
     cols = st.columns(4)
     name = cols[0].text_input("Name contains", key="flt-name")
     evaluator = cols[1].selectbox("Evaluator", ("",) + EVALUATORS, key="flt-eval",
@@ -234,6 +238,57 @@ def page_controls(api: ApiClient) -> None:
         if b2.button("Cancel", key=f"archive-cancel-{control['id']}"):
             st.session_state.pop("confirm-archive", None)
             st.rerun()
+
+
+def set_create_mode(on: bool) -> None:
+    st.session_state["ctl-create"] = on
+
+
+def render_create_control(api: ApiClient) -> None:
+    """Create a control from a valid per-evaluator template (D119). The key is checked locally; everything else
+    (evaluator, parameters, resource-type scope, duplicates) is validated by the API and its error shown as is."""
+    st.subheader("New control")
+    st.caption(ui.CONTROL_KEY_RULE)
+    evaluator = st.selectbox("Evaluator", EVALUATORS, key="new-evaluator",
+                             help="Choosing an evaluator fills in a valid example for resource types and parameters.")
+    types, params = ui.CONTROL_TEMPLATES[evaluator]
+    st.caption("Parameters: " + ui.PARAMETER_HINTS[evaluator])
+    with st.form("create-control"):
+        key = st.text_input("Control key", placeholder="TF-AWS-MY-CHECK", key="new-key")
+        name = st.text_input("Name", key="new-name")
+        desc = st.text_area("Description", key="new-desc")
+        rtypes = st.text_input("Resource types (comma-separated)", ", ".join(types), key=f"new-types-{evaluator}",
+                               help='Terraform resource types this control looks at. File-scoped secret scanning '
+                                    'uses "*".')
+        c1, c2, c3 = st.columns(3)
+        severity = c1.selectbox("Severity", SEVERITIES, index=1, key="new-sev")
+        use_default = c2.checkbox("Use the severity's default weight", value=True, key="new-default-weight")
+        weight = c2.number_input("Risk weight", min_value=0.01, max_value=views.MAX_RISK_WEIGHT, value=5.0,
+                                 key="new-weight", help="Used only when the default-weight box is cleared.")
+        status = c3.selectbox("Status", ("ACTIVE", "INACTIVE"), key="new-status")
+        remediation = st.text_area("Remediation", key="new-rem")
+        params_text = st.text_area("Parameters (JSON)", json.dumps(params, indent=2), height=220,
+                                   key=f"new-params-{evaluator}")
+        submitted = st.form_submit_button("Create control", type="primary")
+    st.button("Cancel", on_click=set_create_mode, args=(False,), key="ctl-new-cancel")
+    if not submitted:
+        return
+    if problem := views.control_key_problem(key):
+        st.error(problem)
+        return
+    parsed, problem = views.parse_parameters(params_text)
+    if problem:
+        st.error(problem)
+        return
+    payload: dict[str, Any] = {"control_key": key, "name": name, "description": desc,
+                               "resource_types": views.parse_resource_types(rtypes), "evaluator_type": evaluator,
+                               "parameters_json": parsed, "severity": severity, "remediation": remediation,
+                               "status": status}
+    if not use_default:
+        payload["risk_weight"] = weight
+    if (created := call(api.create_control, payload)) is not None:
+        st.session_state["ctl-create"] = False
+        flash("success", f"Created {created['control_key']} (weight {views._num(created['risk_weight'])}).")
 
 
 def theme_pill(severity: str) -> tuple[str, str]:
@@ -530,7 +585,7 @@ def render_sidebar(api: ApiClient) -> str:
 def main() -> None:
     st.set_page_config(page_title="GuardRail", page_icon=":material/shield:", layout="wide",
                        initial_sidebar_state="expanded")
-    api = ApiClient()
+    api = shared_client(api_base_url())
     page = render_sidebar(api)
     RENDERERS[page](api)
 

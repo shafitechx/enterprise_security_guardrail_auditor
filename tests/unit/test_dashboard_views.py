@@ -516,3 +516,33 @@ def test_snapshot_control_rows_compare_scan_time_with_now():
     assert (rows["A"]["Weight used"], rows["A"]["Weight now"], rows["A"]["Changed since this scan"]) == ("5", "7", "Yes")
     assert rows["B"]["Changed since this scan"] == "No"
     assert rows["C"]["Weight used"] == "not evaluated" and rows["C"]["Weight now"] == "–"
+
+
+# ----------------------------------------------------------------------------- PI-7: create a control, shared client
+
+@pytest.mark.parametrize(("key", "ok"), [("TF-AWS-X", True), ("ABC", True), ("tf-aws-x", False), ("AB", False),
+                                         ("TF_AWS", False), ("", False)])
+def test_control_key_problem_matches_the_api_rule(key, ok):
+    assert (views.control_key_problem(key) is None) is ok
+
+
+def test_parse_resource_types():
+    assert views.parse_resource_types(" aws_s3_bucket, aws_s3_bucket_acl ,\naws_x,, ") == [
+        "aws_s3_bucket", "aws_s3_bucket_acl", "aws_x"]
+    assert views.parse_resource_types("") == []
+
+
+def test_every_evaluator_has_a_create_template():
+    from app.schemas.evaluator_params import PARAMS_BY_EVALUATOR
+    from dashboard import ui
+
+    assert set(ui.CONTROL_TEMPLATES) == set(PARAMS_BY_EVALUATOR)
+
+
+def test_shared_client_reuses_one_connection_pool_per_base_url():
+    from dashboard.api_client import shared_client
+
+    a = shared_client("http://127.0.0.1:65001")
+    assert shared_client("http://127.0.0.1:65001") is a
+    assert shared_client("http://127.0.0.1:65002") is not a
+    assert a.base_url == "http://127.0.0.1:65001"

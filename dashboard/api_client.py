@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -94,3 +95,13 @@ class ApiClient:
 
     def get_settings(self) -> dict[str, Any]:
         return self._request("GET", "/api/settings")
+
+    def create_control(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/controls", json=payload)
+
+
+@lru_cache(maxsize=8)
+def shared_client(base_url: str) -> ApiClient:
+    """One ApiClient (and one httpx connection pool) per API base URL for the whole dashboard process, instead of
+    a new, never-closed pool on every Streamlit rerun (audit C3, D119)."""
+    return ApiClient(base_url)

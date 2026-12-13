@@ -649,3 +649,70 @@ def test_history_detail_of_a_failed_scan_explains_it(api_url, client):
     at = open_page("History", scan_id=failed)
     assert any(w.value.startswith("This scan failed with **PARSE_ERROR**") for w in at.warning)
     assert not [b for b in at.button if b.key == "history-open"]
+
+
+# ----------------------------------------------------------------------------- create a control (PI-7, D119)
+
+@pytest.mark.parametrize("evaluator", ["attribute_match", "network_exposure", "iam_wildcard", "secret_pattern",
+                                       "related_resource"])
+def test_every_create_template_is_accepted_by_the_api(client, evaluator):
+    from dashboard import ui
+
+    types, params = ui.CONTROL_TEMPLATES[evaluator]
+    r = client.post("/api/controls", json={
+        "control_key": f"TPL-{evaluator.upper().replace('_', '-')}", "name": "n", "description": "d",
+        "resource_types": types, "evaluator_type": evaluator, "parameters_json": params, "severity": "LOW",
+        "remediation": "r"})
+    assert r.status_code == 201, r.text
+
+
+def _open_create(at: AppTest) -> AppTest:
+    at.button(key="ctl-new").click().run()
+    assert "New control" in [s.value for s in at.subheader]
+    return at
+
+
+def test_create_control_through_the_dashboard(api_url, client):
+    at = _open_create(open_page("Controls"))
+    at.text_input(key="new-key").input("TF-AWS-RDS-ENCRYPT")
+    at.text_input(key="new-name").input("RDS storage not encrypted")
+    at.text_area(key="new-desc").input("RDS instance without storage encryption declared.")
+    at.text_area(key="new-rem").input("Set storage_encrypted = true.")
+    at.selectbox(key="new-sev").set_value("HIGH")
+    [f for f in at.get("form_submit_button") if f.label == "Create control"][0].click().run()
+    assert not at.exception
+    assert at.success[0].value == "Created TF-AWS-RDS-ENCRYPT (weight 5)."  # HIGH default weight
+    created = _control(client, "TF-AWS-RDS-ENCRYPT")
+    assert (created["evaluator_type"], created["resource_types"], created["status"]) == (
+        "attribute_match", ["aws_db_instance"], "ACTIVE")
+    assert "TF-AWS-RDS-ENCRYPT" in list(at.dataframe[0].value["Key"])  # back on the refreshed list
+
+
+def test_create_control_template_follows_the_evaluator(api_url):
+    at = _open_create(open_page("Controls"))
+    at.selectbox(key="new-evaluator").set_value("secret_pattern").run()
+    assert at.text_input(key="new-types-secret_pattern").value == "*"
+    assert json.loads(at.text_area(key="new-params-secret_pattern").value) == {
+        "pattern_sets": ["aws_access_key", "private_key_block"]}
+
+
+def test_create_control_shows_local_and_api_errors_and_creates_nothing(api_url, client):
+    at = _open_create(open_page("Controls"))
+    at.text_input(key="new-key").input("bad key")
+    [f for f in at.get("form_submit_button") if f.label == "Create control"][0].click().run()
+    assert at.error[0].value.startswith("Control key must be 3–64 characters")
+    at.selectbox(key="new-evaluator").set_value("network_exposure").run()  # outside the form: pick it first
+    at.text_input(key="new-key").input("TF-AWS-BAD-PORT")
+    at.text_input(key="new-name").input("Bad")
+    at.text_area(key="new-desc").input("Bad")
+    at.text_area(key="new-rem").input("Bad")
+    at.text_area(key="new-params-network_exposure").input('{"port": "not-a-port", "protocols": ["tcp"]}')
+    [f for f in at.get("form_submit_button") if f.label == "Create control"][0].click().run()
+    assert at.error[0].value.startswith("**INVALID_PARAMETERS**:")
+    assert len(client.get("/api/controls").json()) == 10
+
+
+def test_create_control_can_be_cancelled(api_url):
+    at = _open_create(open_page("Controls"))
+    at.button(key="ctl-new-cancel").click().run()
+    assert "New control" not in [s.value for s in at.subheader] and len(at.dataframe[0].value) == 10
