@@ -510,6 +510,13 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D46 | `persist_completed_scan(session, scan, results, findings)` takes `(ControlResult, Finding)` pairs and sets `control_result_id` explicitly, so a duplicate reaches the DB UNIQUE constraint instead of being silently detached by the ORM's one-to-one relationship. The invariant runs after the final flush and before commit; `ScanIntegrityError` → rollback → 500 `INTERNAL_ERROR` | Phase 3; §13.2 |
 | D47 | Policy `control_ids`: de-duplicated, order kept; `null` or `[]` → `POLICY_EMPTY`; an unknown id → 404 `NOT_FOUND` | Phase 3; §6 |
 | D48 | Scan **read** routes (`GET /api/scans`, `/{id}`, `/{id}/findings`) are implemented in Phase 3 over the persistence layer; `POST /api/scans` arrives with the pipeline in Phase 5. The 7 upload/scan error codes are triggered in Phase 5; `test_error_catalogue.py` pins that list | Phase 3 |
+| D49 | `attribute_match`: a nested block, object or `jsonencode` value for the configured attribute → INCONCLUSIVE (unsupported shape). An absent attribute with a `dynamic` block of the same name → INCONCLUSIVE, not `on_missing` (the dynamic block may define it) | §8.1 silent; conservative |
+| D50 | `attribute_match` list values: `any` (default) → FAIL if any literal element matches; otherwise INCONCLUSIVE if any element is unresolved or type-mismatched; otherwise PASS. An empty list is PASS. `all` → PASS if any literal element does not match; otherwise INCONCLUSIVE if any element is undecided; otherwise FAIL. An **empty list under `all` → INCONCLUSIVE** (no vacuous truth) | §8.1 defines the quantifier but not empty/undecided lists; §7.5 precedence; conservative |
+| D51 | Type rule (extends D14): kinds are bool, number and string. **bool is never a number** (Python's `True == 1` is excluded). A literal whose kind is not among the configured value kinds → INCONCLUSIVE. For `in`/`not_in`, membership is tested only against configured values of the same kind | §8.1; conservative |
+| D52 | Engine entry point `runner.run_control(spec, doc, ctx)`: validate params via the registry → existence guard (§7.3) on result-bearing types (default: all of the control's `resource_types`; an evaluator may narrow it with `result_types`, e.g. `related_resource` anchors in its phase) → evaluator → **global redaction pass** on every result → `ResultRecord`. Results are ordered by resource order in the file | Phase 4 |
+| D53 | Global redaction (`app/engine/redaction.py`): keys matching `(?i)(password\|passwd\|secret\|token\|api_?key\|private_?key\|credential\|key)` are fully masked; AWS key IDs anywhere become `AKIA****************`; any string containing a private-key header → `********`; non-JSON values → `<non-literal>`; evidence strings are truncated at 128 chars, explanations at 600. Evaluator explanations never include observed values. The same name pattern drives `attribute_match` `observed_value` masking (D20, widened to `api_key`/`private_key`) | §8.4, §15 |
+| D54 | A14 is split by component. The `attribute_match` part (RDS PASS, evidence only `publicly_accessible`, password absent from results) is tested in `test_attribute_match.py::test_A14_*`. The "separate secret FAIL" part is tested with `secret_pattern` (A14 is also traced to `test_leakage.py`) | Appendix A row spans two evaluators |
+| D55 | `aggregation.aggregate_outcome` (§9) and `results.precedence` (§7.5) are implemented now as pure functions, because A10 needs NOT_APPLICABLE | Phase 4 |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -641,3 +648,15 @@ Test files: `tests/unit/evaluators/test_<evaluator>.py`, `tests/unit/test_{norma
 - Seeding runs in the lifespan after `create_all`
 
 **Invariant verified by mutation:** with `assert_finding_invariant` replaced by `pass`, four tests failed: the mandatory FAIL-without-Finding test, finding-on-non-FAIL, partial-violation rollback, and the API-level `INTERNAL_ERROR`. The duplicate-Finding test still passed, as expected, because the database UNIQUE constraint rejects it on its own. The check was then restored.
+
+## 19. Phase 4 record — `attribute_match`
+
+Test-first: `tests/unit/evaluators/test_attribute_match.py` (A1–A14 plus edge cases), `tests/unit/test_aggregation.py` and `tests/unit/test_redaction.py` were written and run before any implementation. The first run failed at collection (`ModuleNotFoundError: app.engine.aggregation` / `app.engine.redaction`).
+
+Implemented: `app/engine/{results,aggregation,redaction,runner}.py` and `app/engine/evaluators/attribute_match.py`, registered in `REGISTRY`.
+
+**Mutation checks:**
+- Disabling secret-name masking failed 6 tests.
+- Removing the global redaction pass from the runner failed 2 tests (AWS-key masking, truncation).
+
+Both mutations were reverted before the final run.

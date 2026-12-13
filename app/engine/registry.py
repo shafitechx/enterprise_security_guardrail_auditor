@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.engine.evaluators import attribute_match
 from app.schemas.evaluator_params import PARAMS_BY_EVALUATOR, StrictModel, safe_error_summary
 
 
@@ -20,11 +21,17 @@ from app.schemas.evaluator_params import PARAMS_BY_EVALUATOR, StrictModel, safe_
 class EvaluatorSpec:
     name: str
     params_model: type[StrictModel]
-    evaluate: Callable[..., Any] | None = None  # attached in Phase 4
+    evaluate: Callable[..., Any] | None = None  # None until the evaluator is implemented (Phase 4)
+    # Resource types that produce results (existence guard applies). None → all of the control's resource_types.
+    result_types: Callable[[Any, tuple[str, ...]], set[str]] | None = None
 
+
+_IMPLEMENTED: dict[str, Callable[..., Any]] = {
+    "attribute_match": attribute_match.evaluate,
+}
 
 REGISTRY: Mapping[str, EvaluatorSpec] = MappingProxyType(
-    {name: EvaluatorSpec(name, model) for name, model in PARAMS_BY_EVALUATOR.items()}
+    {name: EvaluatorSpec(name, model, evaluate=_IMPLEMENTED.get(name)) for name, model in PARAMS_BY_EVALUATOR.items()}
 )
 
 
