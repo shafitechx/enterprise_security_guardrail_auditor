@@ -417,3 +417,56 @@ def score_formula_markdown(summary: dict[str, Any]) -> str:
     lines.append("- Each control counts once, however many of its resources fail. INCONCLUSIVE and NOT APPLICABLE "
                  "controls are left out; skipped (inactive or archived) controls were not evaluated.")
     return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------------- PI-4: Controls and Policies (D116)
+
+POLICY_KEY_PATTERN = r"^[A-Z0-9-]{3,64}$"
+MAX_RISK_WEIGHT = 1000.0  # app/schemas/api.py PositiveWeight (le=1000)
+
+
+def policy_key_problem(key: str) -> str | None:
+    """Local check of a new policy key (same rule as the API's schema). None when valid."""
+    import re
+    if re.fullmatch(POLICY_KEY_PATTERN, key or ""):
+        return None
+    return "Policy key must be 3–64 characters using only capital letters A–Z, digits 0–9 and hyphens."
+
+
+def control_status_options(status: str) -> tuple[str, ...]:
+    """Statuses the edit form may offer. ARCHIVED is never offered (archive action only, terminal)."""
+    return () if status == "ARCHIVED" else ("ACTIVE", "INACTIVE")
+
+
+def policy_status_options(status: str) -> tuple[str, ...]:
+    """Policies may be archived through PUT (REQUIREMENTS §5), so ARCHIVED is offered while not yet archived."""
+    return () if status == "ARCHIVED" else ("ACTIVE", "INACTIVE", "ARCHIVED")
+
+
+def control_label(control: dict[str, Any]) -> str:
+    status = control.get("status", "")
+    suffix = "" if status == "ACTIVE" else f" ({status})"
+    return f"{control['control_key']} · {control.get('severity', '')}{suffix}"
+
+
+def policy_control_options(controls: list[dict[str, Any]], policy: dict[str, Any] | None) -> dict[int, str]:
+    """Selectable controls for a policy form: id → label. ARCHIVED controls are offered only when the policy
+    already contains them (REQUIREMENTS §6: they cannot be newly added; an existing association may be kept)."""
+    existing = set((policy or {}).get("control_ids", []))
+    return {c["id"]: control_label(c) for c in controls if c.get("status") != "ARCHIVED" or c["id"] in existing}
+
+
+def policy_rows(policies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for p in policies:
+        refs = p.get("controls", [])
+        active = sum(1 for c in refs if c.get("status") == "ACTIVE")
+        rows.append({"ID": p["id"], "Key": p["policy_key"], "Name": p["name"], "Status": p["status"],
+                     "Controls": len(refs), "ACTIVE controls": active,
+                     "Ready to scan": "Yes" if p["status"] == "ACTIVE" and active else "No",
+                     "Control keys": ", ".join(c["control_key"] for c in refs)})
+    return rows
+
+
+def policies_using(control_id: int, policies: list[dict[str, Any]]) -> list[str]:
+    return [p["policy_key"] for p in policies if control_id in p.get("control_ids", [])]

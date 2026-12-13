@@ -260,6 +260,7 @@ def test_controls_edit_and_archive_go_through_the_api(api_url, client):
     at.get("form_submit_button")[0].click().run()
     assert at.success[0].value == "Saved TF-AWS-CLOUDTRAIL."
     at.button(key=[b.key for b in at.button if b.key and b.key.startswith("archive-")][0]).click().run()
+    at.button(key=[b.key for b in at.button if b.key and b.key.startswith("archive-confirm-")][0]).click().run()
     assert "archived" in at.success[0].value
     ctl = [c for c in client.get("/api/controls").json() if c["control_key"] == "TF-AWS-CLOUDTRAIL"][0]
     assert (ctl["risk_weight"], ctl["status"]) == (3.0, "ARCHIVED")
@@ -459,3 +460,102 @@ def test_results_score_tab_breaks_the_score_down_by_control(api_url, client):
     assert list(breakdown["Counts toward"]).count("Excluded: could not be decided") == 8
     assert sum(breakdown[breakdown["Counts toward"] != "Excluded: could not be decided"]["Weight used"]) == 15
     assert "Denominator (weight of PASS and FAIL controls) = **15**" in everything_shown(at)
+
+
+# ----------------------------------------------------------------------------- Controls and Policies (PI-4, D116)
+
+def _control(client, key: str) -> dict:
+    return [c for c in client.get("/api/controls").json() if c["control_key"] == key][0]
+
+
+def _policy(client, key: str) -> dict:
+    return [p for p in client.get("/api/policies").json() if p["policy_key"] == key][0]
+
+
+def test_control_edit_form_offers_only_active_and_inactive(api_url):
+    at = open_page("Controls")
+    filter_status = at.selectbox(key="flt-status")
+    form_status = [sb for sb in at.selectbox if sb.label == "Status" and sb.key != "flt-status"]
+    assert "ARCHIVED" in filter_status.options  # filtering by ARCHIVED is still possible
+    assert [list(sb.options) for sb in form_status] == [["ACTIVE", "INACTIVE"]]
+
+
+def test_archive_needs_confirmation_and_can_be_cancelled(api_url, client):
+    at = open_page("Controls")
+    at.text_input(key="flt-name").set_value("CloudTrail").run()
+    cid = _control(client, "TF-AWS-CLOUDTRAIL")["id"]
+    at.button(key=f"archive-{cid}").click().run()
+    assert any("permanent" in w.value for w in at.warning)
+    assert _control(client, "TF-AWS-CLOUDTRAIL")["status"] == "ACTIVE"  # nothing happened yet
+    at.button(key=f"archive-cancel-{cid}").click().run()
+    assert not any("permanent" in w.value for w in at.warning)
+    assert _control(client, "TF-AWS-CLOUDTRAIL")["status"] == "ACTIVE"
+    at.button(key=f"archive-{cid}").click().run()
+    at.button(key=f"archive-confirm-{cid}").click().run()
+    assert _control(client, "TF-AWS-CLOUDTRAIL")["status"] == "ARCHIVED"
+    assert at.success[0].value.startswith("TF-AWS-CLOUDTRAIL archived.")
+
+
+def test_archived_control_is_read_only(api_url, client):
+    client.post(f"/api/controls/{_control(client, 'TF-AWS-CLOUDTRAIL')['id']}/archive")
+    at = open_page("Controls")
+    at.selectbox(key="flt-status").set_value("ARCHIVED").run()
+    assert list(at.dataframe[0].value["Key"]) == ["TF-AWS-CLOUDTRAIL"]
+    assert any("cannot be edited or re-activated" in i.value for i in at.info)
+    assert not at.get("form_submit_button")
+    assert not [b for b in at.button if b.key and b.key.startswith("archive-")]
+
+
+def test_saved_control_changes_show_immediately(api_url, client):
+    at = open_page("Controls")
+    at.text_input(key="flt-name").set_value("CloudTrail").run()
+    at.number_input[0].set_value(4.5)
+    at.get("form_submit_button")[0].click().run()
+    assert at.success[0].value == "Saved TF-AWS-CLOUDTRAIL."
+    assert list(at.dataframe[0].value["Weight"]) == [4.5]  # the list was refreshed, not stale
+    assert at.number_input[0].value == 4.5
+
+
+def test_policy_picker_hides_archived_controls_except_existing_ones(api_url, client):
+    client.post(f"/api/controls/{_control(client, 'TF-AWS-CLOUDTRAIL')['id']}/archive")
+    at = open_page("Policies")
+    edit_options, create_options = (list(m.options) for m in at.multiselect)
+    assert "TF-AWS-CLOUDTRAIL · MEDIUM (ARCHIVED)" in edit_options  # AWS-PRODUCTION already contains it
+    assert not any(o.startswith("TF-AWS-CLOUDTRAIL") for o in create_options)
+    assert len(create_options) == 9
+
+
+def test_policy_key_is_checked_locally_before_calling_the_api(api_url, client):
+    at = open_page("Policies")
+    [t for t in at.text_input if t.label == "Policy key" and not t.disabled][0].set_value("lower-case")
+    [t for t in at.text_input if t.label == "Name"][-1].set_value("Lower")
+    [f for f in at.get("form_submit_button") if f.label == "Create policy"][0].click().run()
+    assert at.error[0].value.startswith("Policy key must be 3–64 characters")
+    assert len(client.get("/api/policies").json()) == 3
+
+
+def test_archiving_a_policy_requires_the_confirmation_box(api_url, client):
+    at = open_page("Policies")
+    status = [s for s in at.selectbox if s.label == "Status"][0]
+    status.set_value("ARCHIVED")
+    [f for f in at.get("form_submit_button") if f.label == "Save policy"][0].click().run()
+    assert at.error[0].value.startswith("To archive this policy, tick the confirmation box.")
+    assert _policy(client, "AWS-PRODUCTION")["status"] == "ACTIVE"
+    [s for s in at.selectbox if s.label == "Status"][0].set_value("ARCHIVED")
+    at.checkbox[0].check()
+    [f for f in at.get("form_submit_button") if f.label == "Save policy"][0].click().run()
+    assert _policy(client, "AWS-PRODUCTION")["status"] == "ARCHIVED"
+    assert at.success[0].value == "Saved AWS-PRODUCTION."
+
+
+def test_policies_table_and_editor_say_whether_a_policy_can_scan(api_url, client):
+    rds = _control(client, "TF-AWS-RDS-PUBLIC")["id"]
+    client.post("/api/policies", json={"policy_key": "ONLY-RDS", "name": "Only RDS", "control_ids": [rds]})
+    client.put(f"/api/controls/{rds}", json={"status": "INACTIVE"})
+    at = open_page("Policies")
+    table = at.dataframe[0].value
+    assert dict(zip(table["Key"], table["Ready to scan"])) == {
+        "AWS-PRODUCTION": "Yes", "AWS-BASELINE": "Yes", "AWS-STORAGE": "Yes", "ONLY-RDS": "No"}
+    pick = at.selectbox(key="pol-pick")
+    pick.set_value(_policy(client, "ONLY-RDS")["id"]).run()
+    assert any("no ACTIVE control" in w.value for w in at.warning)

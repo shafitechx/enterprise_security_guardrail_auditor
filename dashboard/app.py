@@ -17,7 +17,7 @@ import streamlit as st
 if __package__ in (None, ""):  # `streamlit run dashboard/app.py` executes this file as a script
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dashboard import ui, views  # noqa: E402
+from dashboard import theme, ui, views  # noqa: E402
 from dashboard.api_client import ApiClient, ApiError  # noqa: E402
 
 PAGES = ui.PAGES  # workflow order: Dashboard, New Scan, Results, History, Controls, Policies (D114)
@@ -38,6 +38,18 @@ def call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     except ApiError as err:
         show_api_error(err)
         return None
+
+
+def flash(level: str, message: str) -> None:
+    """Show ``message`` after the rerun that refreshes the page with the saved data (D116)."""
+    st.session_state["flash"] = (level, message)
+    st.rerun()
+
+
+def show_flash() -> None:
+    level, message = st.session_state.pop("flash", (None, None))
+    if level:
+        getattr(st, level)(message)
 
 
 def page_header(page: str) -> None:
@@ -103,92 +115,159 @@ def page_dashboard(api: ApiClient) -> None:
 
 
 def page_controls(api: ApiClient) -> None:
+    """Filter the list, view a control, edit it, or archive it after an explicit confirmation (D116)."""
     page_header("Controls")
+    show_flash()
     cols = st.columns(4)
     name = cols[0].text_input("Name contains", key="flt-name")
-    evaluator = cols[1].selectbox("Evaluator", ("",) + EVALUATORS, key="flt-eval")
-    severity = cols[2].selectbox("Severity", ("",) + SEVERITIES, key="flt-sev")
-    status = cols[3].selectbox("Status", ("",) + STATUSES, key="flt-status")
+    evaluator = cols[1].selectbox("Evaluator", ("",) + EVALUATORS, key="flt-eval",
+                                  format_func=lambda v: v or "All evaluators")
+    severity = cols[2].selectbox("Severity", ("",) + SEVERITIES, key="flt-sev",
+                                 format_func=lambda v: v or "All severities")
+    status = cols[3].selectbox("Status", ("",) + STATUSES, key="flt-status", format_func=lambda v: v or "All statuses")
     controls = call(api.list_controls, name=name, evaluator_type=evaluator, severity=severity, status=status)
+    policies = call(api.list_policies) or []
     if controls is None:
         return
+    st.caption(f"{len(controls)} control(s) shown.")
     st.dataframe([{"ID": c["id"], "Key": c["control_key"], "Name": c["name"], "Evaluator": c["evaluator_type"],
                    "Severity": c["severity"], "Weight": c["risk_weight"], "Status": c["status"]} for c in controls],
                  hide_index=True)
     if not controls:
-        st.info("No controls match the filters.")
+        st.info("No controls match the filters. Clear a filter to see more.")
         return
-    by_label = {f"{c['control_key']} (#{c['id']}, {c['status']})": c for c in controls}
-    control = by_label[st.selectbox("View / edit control", list(by_label), key="ctl-pick")]
-    if control["status"] == "ARCHIVED":
-        st.warning("This control is ARCHIVED: it is skipped by every scan and cannot be edited.")
-    st.write(control["description"])
+
+    by_id = {c["id"]: c for c in controls}
+    control = by_id[st.selectbox("Control", list(by_id), key="ctl-pick",
+                                 format_func=lambda i: f"{by_id[i]['control_key']}: {by_id[i]['name']}")]
+    st.subheader(control["control_key"])
+    st.markdown(ui.status_pill(control["status"]) + " " + ui.pill(control["severity"],
+                theme_pill(control["severity"])), unsafe_allow_html=True)
+    st.markdown(views.md_escape(control["description"]))
+    used_in = views.policies_using(control["id"], policies)
+    st.markdown(f"**Evaluator:** `{control['evaluator_type']}` · **Resource types:** "
+                f"{', '.join(f'`{t}`' for t in control['resource_types'])} · **Weight:** "
+                f"{views._num(control['risk_weight'])} · **Used in policies:** {', '.join(used_in) or 'none'}")
     st.markdown(f"**Remediation:** {control['remediation']}")
-    st.caption(f"Resource types: {', '.join(control['resource_types'])} · evaluator {control['evaluator_type']} "
-               f"(key, evaluator and resource types are immutable)")
-    with st.form(f"edit-control-{control['id']}"):
-        new_name = st.text_input("Name", control["name"])
-        new_desc = st.text_area("Description", control["description"])
-        new_sev = st.selectbox("Severity", SEVERITIES, index=SEVERITIES.index(control["severity"]))
-        new_weight = st.number_input("Risk weight", min_value=0.01, value=float(control["risk_weight"]))
-        new_status = st.selectbox("Status", STATUSES, index=STATUSES.index(control["status"]))
-        new_rem = st.text_area("Remediation", control["remediation"])
-        params_text = st.text_area("Parameters (JSON)", json.dumps(control["parameters_json"], indent=2),
-                                   height=220)
-        submitted = st.form_submit_button("Save changes")
-    if submitted:
-        params, problem = views.parse_parameters(params_text)
-        if problem:
-            st.error(problem)
-        else:
-            changes = {"name": new_name, "description": new_desc, "severity": new_sev, "risk_weight": new_weight,
-                       "status": new_status, "remediation": new_rem, "parameters_json": params}
-            if call(api.update_control, control["id"], changes) is not None:
-                st.success(f"Saved {control['control_key']}.")
-    if control["status"] != "ARCHIVED" and st.button("Archive this control", key=f"archive-{control['id']}"):
-        if call(api.archive_control, control["id"]) is not None:
-            st.success(f"{control['control_key']} archived. Scans will skip it; it stays in history.")
+    st.caption("The key, evaluator and resource types are fixed when a control is created.")
+
+    if control["status"] == "ARCHIVED":
+        st.info("This control is ARCHIVED: every scan skips it and it cannot be edited or re-activated. Past scans "
+                "keep their results.")
+        st.json(control["parameters_json"], expanded=False)
+        return
+
+    with st.expander("Edit this control", expanded=True):
+        status_options = views.control_status_options(control["status"])
+        with st.form(f"edit-control-{control['id']}"):
+            new_name = st.text_input("Name", control["name"])
+            new_desc = st.text_area("Description", control["description"])
+            c1, c2, c3 = st.columns(3)
+            new_sev = c1.selectbox("Severity", SEVERITIES, index=SEVERITIES.index(control["severity"]))
+            new_weight = c2.number_input("Risk weight", min_value=0.01, max_value=views.MAX_RISK_WEIGHT,
+                                         value=float(control["risk_weight"]),
+                                         help="Used in the risk score. Changing the severity does not change it.")
+            new_status = c3.selectbox("Status", status_options, index=status_options.index(control["status"]),
+                                      help="INACTIVE controls are skipped by scans. Archiving is a separate, "
+                                           "permanent action below.")
+            new_rem = st.text_area("Remediation", control["remediation"])
+            params_text = st.text_area("Parameters (JSON)", json.dumps(control["parameters_json"], indent=2),
+                                       height=220, help=ui.PARAMETER_HINTS.get(control["evaluator_type"]))
+            st.caption("Parameters: " + ui.PARAMETER_HINTS.get(control["evaluator_type"], ""))
+            submitted = st.form_submit_button("Save changes", type="primary")
+        if submitted:
+            params, problem = views.parse_parameters(params_text)
+            if problem:
+                st.error(problem)
+            else:
+                changes = {"name": new_name, "description": new_desc, "severity": new_sev, "risk_weight": new_weight,
+                           "status": new_status, "remediation": new_rem, "parameters_json": params}
+                if call(api.update_control, control["id"], changes) is not None:
+                    flash("success", f"Saved {control['control_key']}.")
+
+    pending = st.session_state.get("confirm-archive") == control["id"]
+    if not pending:
+        if st.button("Archive this control…", key=f"archive-{control['id']}"):
+            st.session_state["confirm-archive"] = control["id"]
+            st.rerun()
+    else:
+        st.warning(ui.ARCHIVE_CONTROL_WARNING)
+        b1, b2 = st.columns([1, 4])
+        if b1.button("Yes, archive it", type="primary", key=f"archive-confirm-{control['id']}"):
+            st.session_state.pop("confirm-archive", None)
+            if call(api.archive_control, control["id"]) is not None:
+                flash("success", f"{control['control_key']} archived. Scans will skip it; it stays in history.")
+        if b2.button("Cancel", key=f"archive-cancel-{control['id']}"):
+            st.session_state.pop("confirm-archive", None)
+            st.rerun()
+
+
+def theme_pill(severity: str) -> tuple[str, str]:
+    return theme.SEVERITY_PILL.get(severity, theme.NEUTRAL_PILL)
 
 
 def _policy_form(form_key: str, controls: list[dict[str, Any]], policy: dict[str, Any] | None) -> dict | None:
-    labels = {f"{c['control_key']} ({c['status']})": c["id"] for c in controls}
-    selected = [lbl for lbl, cid in labels.items() if policy and cid in policy["control_ids"]]
+    """Create (policy None) or edit form. Returns the payload to send, or None. Local checks: key format and the
+    archive confirmation; everything else is validated by the API, whose error is shown as is."""
+    options = views.policy_control_options(controls, policy)
+    selected = [cid for cid in options if policy and cid in policy["control_ids"]]
+    status_options = views.policy_status_options(policy["status"]) if policy else STATUSES[:2]
     with st.form(form_key):
-        key = st.text_input("Policy key", policy["policy_key"] if policy else "", disabled=policy is not None)
+        key = st.text_input("Policy key", policy["policy_key"] if policy else "", disabled=policy is not None,
+                            help=ui.POLICY_KEY_RULE, placeholder="AWS-MY-POLICY")
         name = st.text_input("Name", policy["name"] if policy else "")
         desc = st.text_area("Description", policy["description"] if policy else "")
-        status_options = STATUSES if policy else STATUSES[:2]
         status = st.selectbox("Status", status_options,
                               index=status_options.index(policy["status"]) if policy else 0)
-        chosen = st.multiselect("Controls", list(labels), default=selected)
-        if not st.form_submit_button("Save policy" if policy else "Create policy"):
+        chosen = st.multiselect("Controls", list(options), default=selected, format_func=options.get,
+                                help="Choose at least one control. Archived controls cannot be newly added.")
+        confirm = st.checkbox(ui.ARCHIVE_POLICY_CONFIRM) if policy else False
+        if not st.form_submit_button("Save policy" if policy else "Create policy", type="primary"):
             return None
-    payload: dict[str, Any] = {"name": name, "description": desc, "status": status,
-                               "control_ids": [labels[c] for c in chosen]}
+    if policy is None and (problem := views.policy_key_problem(key)):
+        st.error(problem)
+        return None
+    if policy is not None and status == "ARCHIVED" and not confirm:
+        st.error("To archive this policy, tick the confirmation box. Archiving is permanent.")
+        return None
+    payload: dict[str, Any] = {"name": name, "description": desc, "status": status, "control_ids": list(chosen)}
     if policy is None:
         payload["policy_key"] = key
     return payload
 
 
 def page_policies(api: ApiClient) -> None:
+    """List with readiness, view/edit one policy, create a new one (D116)."""
     page_header("Policies")
+    show_flash()
     policies = call(api.list_policies)
     controls = call(api.list_controls)
     if policies is None or controls is None:
         return
-    st.dataframe([{"ID": p["id"], "Key": p["policy_key"], "Name": p["name"], "Status": p["status"],
-                   "Controls": ", ".join(c["control_key"] for c in p["controls"])} for p in policies],
-                 hide_index=True)
+    st.dataframe(views.policy_rows(policies), hide_index=True,
+                 column_config={"Control keys": st.column_config.TextColumn(width="large")})
     if policies:
-        by_label = {f"{p['policy_key']} (#{p['id']}, {p['status']})": p for p in policies}
-        policy = by_label[st.selectbox("View / edit policy", list(by_label), key="pol-pick")]
-        payload = _policy_form(f"edit-policy-{policy['id']}", controls, policy)
-        if payload is not None and call(api.update_policy, policy["id"], payload) is not None:
-            st.success(f"Saved {policy['policy_key']}.")
+        by_id = {p["id"]: p for p in policies}
+        policy = by_id[st.selectbox("Policy", list(by_id), key="pol-pick",
+                                    format_func=lambda i: f"{by_id[i]['policy_key']}: {by_id[i]['name']}")]
+        st.subheader(f"Edit {policy['policy_key']}")
+        st.markdown(ui.status_pill(policy["status"]), unsafe_allow_html=True)
+        active = [c for c in policy["controls"] if c["status"] == "ACTIVE"]
+        if policy["status"] == "ARCHIVED":
+            st.info("This policy is ARCHIVED: it can no longer be used for scans. Past scans keep their results.")
+        else:
+            if not active:
+                st.warning("This policy has no ACTIVE control, so it cannot be used for a scan.")
+            elif policy["status"] != "ACTIVE":
+                st.info("This policy is INACTIVE: set it to ACTIVE to use it for scans.")
+            payload = _policy_form(f"edit-policy-{policy['id']}", controls, policy)
+            if payload is not None and call(api.update_policy, policy["id"], payload) is not None:
+                flash("success", f"Saved {policy['policy_key']}.")
     with st.expander("Create a policy"):
+        st.caption("Policy key: " + ui.POLICY_KEY_RULE)
         payload = _policy_form("create-policy", controls, None)
         if payload is not None and (created := call(api.create_policy, payload)) is not None:
-            st.success(f"Created {created['policy_key']}.")
+            flash("success", f"Created {created['policy_key']}.")
 
 
 def page_new_scan(api: ApiClient) -> None:

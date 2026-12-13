@@ -138,3 +138,25 @@ def api_status_html(health: dict[str, Any] | None) -> str:
     if health and health.get("status") == "ok":
         return pill(f"API connected · v{health.get('version', '?')}", theme.OUTCOME_PILL["PASS"])
     return pill("API unreachable", theme.OUTCOME_PILL["FAIL"])
+
+
+# ----------------------------------------------------------------------------- PI-4: Controls and Policies (D116)
+
+# What each evaluator's parameters JSON contains. Field names mirror app/schemas/evaluator_params.py; a test checks
+# every top-level schema field is named here, so the hint cannot silently drift from the backend.
+PARAMETER_HINTS = {
+    "attribute_match": "`attribute` (resource attribute name), `fail_when` {`operator`: equals / not_equals / in / "
+                       "not_in, `value`}, `on_missing` (PASS or FAIL when the attribute is absent), optional "
+                       "`quantifier` (any / all, for list values).",
+    "network_exposure": "`port` (0–65535) and `protocols` (for example \"tcp\", \"6\", \"-1\" for all protocols).",
+    "iam_wildcard": "`policy_attributes`: a map from IAM resource type to the attribute holding its policy JSON.",
+    "secret_pattern": "`pattern_sets`: one or more of aws_access_key, generic_password_assignment, "
+                      "private_key_block. Custom regular expressions are not accepted.",
+    "related_resource": "`anchor_type` (for example aws_s3_bucket), `inline` check or null, `companions` (list of "
+                        "companion resource checks), `on_missing` (PASS or FAIL when nothing is declared).",
+}
+POLICY_KEY_RULE = "3–64 characters: capital letters A–Z, digits 0–9 and hyphens. It cannot be changed later."
+ARCHIVE_CONTROL_WARNING = ("Archiving is **permanent**. The control will be skipped by every future scan and cannot be "
+                           "re-activated. Past scans keep their results. Policies that include it keep the "
+                           "reference and report it as skipped.")
+ARCHIVE_POLICY_CONFIRM = "I understand that archiving this policy is permanent and it can no longer be used for scans."

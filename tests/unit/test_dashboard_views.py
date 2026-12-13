@@ -376,3 +376,55 @@ def test_score_formula_markdown_gives_numbers_or_explains_na():
     assert "Numerator (weight of FAIL controls) = **15**" in md and "**37.50**" in md and "**38**" in md
     na = views.score_formula_markdown(NA)
     assert "Denominator = **0**" in na and "**N/A** (not 0)" in na
+
+
+# ----------------------------------------------------------------------------- PI-4: Controls and Policies (D116)
+
+@pytest.mark.parametrize(("key", "ok"), [("AWS-PROD", True), ("ABC", True), ("A" * 64, True), ("X1-2", True),
+                                         ("ab", False), ("aws-prod", False), ("AWS PROD", False), ("A" * 65, False),
+                                         ("", False), ("AWS_PROD", False)])
+def test_policy_key_problem_matches_the_api_rule(key, ok):
+    assert (views.policy_key_problem(key) is None) is ok
+
+
+def test_status_options_never_offer_archiving_a_control_through_the_form():
+    assert views.control_status_options("ACTIVE") == ("ACTIVE", "INACTIVE")
+    assert views.control_status_options("INACTIVE") == ("ACTIVE", "INACTIVE")
+    assert views.control_status_options("ARCHIVED") == ()
+    assert views.policy_status_options("ACTIVE") == ("ACTIVE", "INACTIVE", "ARCHIVED")
+    assert views.policy_status_options("ARCHIVED") == ()
+
+
+def test_policy_picker_offers_archived_controls_only_when_already_in_the_policy():
+    controls = [{"id": 1, "control_key": "A", "severity": "HIGH", "status": "ACTIVE"},
+                {"id": 2, "control_key": "B", "severity": "LOW", "status": "INACTIVE"},
+                {"id": 3, "control_key": "C", "severity": "MEDIUM", "status": "ARCHIVED"}]
+    assert views.policy_control_options(controls, None) == {1: "A · HIGH", 2: "B · LOW (INACTIVE)"}
+    assert views.policy_control_options(controls, {"control_ids": [3]})[3] == "C · MEDIUM (ARCHIVED)"
+    assert 3 not in views.policy_control_options(controls, {"control_ids": [1]})
+
+
+def test_policy_rows_count_controls_and_say_whether_the_policy_can_scan():
+    policies = [
+        {"id": 1, "policy_key": "P1", "name": "n", "status": "ACTIVE", "control_ids": [1, 2],
+         "controls": [{"control_key": "A", "status": "ACTIVE"}, {"control_key": "B", "status": "ARCHIVED"}]},
+        {"id": 2, "policy_key": "P2", "name": "n", "status": "ACTIVE", "control_ids": [2],
+         "controls": [{"control_key": "B", "status": "ARCHIVED"}]},
+        {"id": 3, "policy_key": "P3", "name": "n", "status": "INACTIVE", "control_ids": [1],
+         "controls": [{"control_key": "A", "status": "ACTIVE"}]},
+    ]
+    rows = views.policy_rows(policies)
+    assert [(r["Controls"], r["ACTIVE controls"], r["Ready to scan"]) for r in rows] == [
+        (2, 1, "Yes"), (1, 0, "No"), (1, 1, "No")]
+    assert rows[0]["Control keys"] == "A, B"
+    assert views.policies_using(2, policies) == ["P1", "P2"] and views.policies_using(9, policies) == []
+
+
+def test_parameter_hints_cover_every_evaluator_and_name_every_schema_field():
+    from app.schemas.evaluator_params import PARAMS_BY_EVALUATOR
+    from dashboard import ui
+
+    assert set(ui.PARAMETER_HINTS) == set(PARAMS_BY_EVALUATOR)
+    for evaluator, model in PARAMS_BY_EVALUATOR.items():
+        for field in model.model_fields:
+            assert f"`{field}`" in ui.PARAMETER_HINTS[evaluator], (evaluator, field)
