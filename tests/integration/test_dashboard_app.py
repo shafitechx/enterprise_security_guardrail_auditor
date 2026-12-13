@@ -377,3 +377,85 @@ def test_open_full_results_still_navigates_through_the_page_key(api_url, client)
     at.button(key="open-latest").click().run()
     assert at.session_state["page"] == "Results" and at.session_state["scan_id"] == scan_id
     assert at.header[0].value == "Results"
+
+
+# ----------------------------------------------------------------------------- New Scan and Results (PI-3, D115)
+
+def test_new_scan_previews_the_policy_and_states_the_upload_rules(api_url):
+    at = open_page("New Scan")
+    assert [s.value for s in at.subheader] == ["1. Choose a policy", "2. Upload a Terraform file",
+                                               "3. Run the assessment"]
+    text = everything_shown(at)
+    assert "**10 ACTIVE control(s)** will be evaluated (total weight 64)." in text
+    assert "up to 1 MiB" in text and "never executed" in text
+    preview = at.dataframe[0].value
+    assert len(preview) == 10 and list(preview["Severity"])[:4] == ["CRITICAL"] * 4
+
+
+def test_new_scan_result_stays_on_the_page_after_another_interaction(api_url, client):
+    at = open_page("New Scan")
+    at.get("file_uploader")[0].upload("insecure.tf", (FIXTURES / "insecure.tf").read_bytes()).run()
+    at.button(key="scan-run").click().run()
+    scan_id = client.get("/api/scans").json()[0]["scan_id"]
+    at.selectbox(key="scan-policy").select_index(1).run()  # any other interaction reruns the script
+    assert not at.exception
+    assert at.success[0].value == f"Scan #{scan_id} completed."
+    assert gauges(at)[0]["data"][0]["value"] == 100
+    assert len(client.get("/api/scans").json()) == 1  # the rerun did not scan again
+
+
+def test_new_scan_blocks_a_policy_without_active_controls(api_url, client):
+    from tests.helpers import control_id
+
+    rds = control_id(client, "TF-AWS-RDS-PUBLIC")
+    r = client.post("/api/policies", json={"policy_key": "ONLY-RDS", "name": "Only RDS", "control_ids": [rds]})
+    assert r.status_code == 201
+    client.put(f"/api/controls/{rds}", json={"status": "INACTIVE"})
+    at = open_page("New Scan")
+    label = [o for o in at.selectbox(key="scan-policy").options if o.startswith("ONLY-RDS")][0]
+    at.selectbox(key="scan-policy").set_value(label).run()
+    assert any("cannot be used for a scan" in w.value for w in at.warning)
+    at.get("file_uploader")[0].upload("secure.tf", (FIXTURES / "secure.tf").read_bytes()).run()
+    assert at.button(key="scan-run").disabled
+
+
+def test_results_are_organised_in_tabs_with_findings_shown_once(api_url, client):
+    scan_id = scan(client, "insecure.tf")
+    at = open_page("Results", scan_id=scan_id)
+    assert [t.label for t in at.tabs] == ["Control outcomes (10)", "Resource results (16)", "Findings (14)",
+                                          "How the score is calculated"]
+    columns = [set(df.value.columns) for df in at.dataframe]
+    assert not any({"Title", "Remediation"} <= c for c in columns)  # no second findings table
+    labels = [e.label for e in at.expander if " · " in e.label]
+    assert len(labels) == 14 and labels[0].startswith("CRITICAL") and labels[-1].startswith("MEDIUM")
+    secrets = [lbl for lbl in labels if "TF-GENERIC-SECRET" in lbl]
+    assert secrets == ["CRITICAL · TF-GENERIC-SECRET · insecure.tf:4", "CRITICAL · TF-GENERIC-SECRET · insecure.tf:37"]
+    text = everything_shown(at)
+    assert "- **Source CIDR**: `0.0.0.0/0`" in text and "- **Masked value**: `AKIA****************`" in text
+    assert "AKIAIOSFODNN7EXAMPLE" not in text and "hunter2-fake-insecure" not in text
+
+
+def test_results_filters_narrow_resources_and_findings(api_url, client):
+    scan_id = scan(client, "insecure.tf")
+    at = open_page("Results", scan_id=scan_id)
+    at.multiselect(key=f"res-outcome-{scan_id}").set_value(["PASS"]).run()
+    resources = at.dataframe[1].value
+    assert len(resources) == 2 and set(resources["Outcome"]) == {"✔ PASS"}
+    assert "Showing 2 of 16 results." in [c.value for c in at.caption]
+    at.text_input(key=f"res-query-{scan_id}").input("no-such-resource").run()
+    assert len(at.dataframe[1].value) == 0
+    at.multiselect(key=f"fnd-sev-{scan_id}").set_value(["MEDIUM"]).run()
+    labels = [e.label for e in at.expander if " · " in e.label]
+    assert labels == ["MEDIUM · TF-AWS-CLOUDTRAIL · aws_cloudtrail.trail",
+                      "MEDIUM · TF-AWS-S3-ENCRYPT-INTENT · aws_s3_bucket.public"]
+    assert "Showing 2 of 14 findings." in [c.value for c in at.caption]
+
+
+def test_results_score_tab_breaks_the_score_down_by_control(api_url, client):
+    scan_id = scan(client, "ambiguous.tf")
+    at = open_page("Results", scan_id=scan_id)
+    breakdown = [df.value for df in at.dataframe if "Counts toward" in df.value.columns][0]
+    assert len(breakdown) == 10
+    assert list(breakdown["Counts toward"]).count("Excluded: could not be decided") == 8
+    assert sum(breakdown[breakdown["Counts toward"] != "Excluded: could not be decided"]["Weight used"]) == 15
+    assert "Denominator (weight of PASS and FAIL controls) = **15**" in everything_shown(at)

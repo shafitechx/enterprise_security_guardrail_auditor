@@ -216,7 +216,7 @@ def assessment_banner(summary: dict[str, Any]) -> tuple[str, str]:
     fail, inc, ok, na = c["FAIL"], c["INCONCLUSIVE"], c["PASS"], c["NOT_APPLICABLE"]
     applicable = fail + inc + ok
     if fail:
-        text = (f"**{fail} control(s) failed.** Review the findings and their remediation below.")
+        text = (f"**{fail} control(s) failed.** Each failing resource has a finding with its remediation.")
         if inc:
             text += (f" {inc} more control(s) could not be decided statically (INCONCLUSIVE), so the assessment is "
                      f"also incomplete.")
@@ -270,3 +270,150 @@ def parse_parameters(text: str) -> tuple[dict[str, Any] | None, str | None]:
     if not isinstance(value, dict):
         return None, "Parameters must be a JSON object."
     return value, None
+
+
+# ----------------------------------------------------------------------------- PI-3: New Scan and Results (D115)
+
+SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+
+# Human labels for every allow-listed evidence key (same set as EVIDENCE_KEYS; a test keeps them in step).
+EVIDENCE_LABELS = {
+    "ingress_index": "Ingress block", "from_port": "From port", "to_port": "To port", "protocol": "Protocol",
+    "cidr": "Source CIDR", "statement_index": "Policy statement", "effect": "Effect", "action": "Action",
+    "resource": "Resource", "attribute": "Attribute", "observed_value": "Observed value",
+    "pattern_set": "Secret pattern", "line": "Line", "masked_value": "Masked value", "anchor": "Bucket (anchor)",
+    "declarations": "Declarations",
+}
+_MD_SPECIAL = "\\`*_{}[]<>()#+-.!|~"
+
+
+def md_escape(text: Any) -> str:
+    """Escape Markdown control characters in user-defined text (names, descriptions) before st.markdown."""
+    return "".join(f"\\{ch}" if ch in _MD_SPECIAL else ch for ch in str(text).replace("\n", " "))
+
+
+def _code(value: Any) -> str:
+    """A scalar as a Markdown code span: literal, never interpreted (backticks and newlines neutralised)."""
+    text = "null" if value is None else json.dumps(value) if isinstance(value, bool) else str(value)
+    return "`" + text.replace("`", "'").replace("\n", " ") + "`"
+
+
+def evidence_markdown(evidence: Any) -> str:
+    """Allow-listed, redacted evidence as a readable Markdown list (labels + literal code spans). '' if none."""
+    safe = safe_evidence(evidence)
+    lines = []
+    for key in EVIDENCE_LABELS:
+        if key not in safe:
+            continue
+        if key == "declarations":
+            for i, decl in enumerate(safe[key], start=1):
+                parts = ", ".join(f"{k} {_code(decl[k])}" for k in sorted(decl))
+                lines.append(f"- **Declaration {i}**: {parts}")
+        else:
+            lines.append(f"- **{EVIDENCE_LABELS[key]}**: {_code(safe[key])}")
+    return "\n".join(lines)
+
+
+def format_timestamp(value: Any) -> str:
+    """'2026-12-13T22:24:07.431726' (naive UTC from the API) → '2026-12-13 22:24 UTC'. Unparseable → as is."""
+    if not value:
+        return "–"
+    from datetime import datetime, timezone
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc)
+    return parsed.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def format_bytes(size: Any) -> str:
+    if not isinstance(size, int) or size < 0:
+        return "–"
+    for unit, factor in (("MiB", 1 << 20), ("KiB", 1 << 10)):
+        if size >= factor:
+            value = size / factor
+            return f"{value:.0f} {unit}" if value == int(value) else f"{value:.1f} {unit}"
+    return f"{size} bytes"
+
+
+def upload_rules(settings: dict[str, Any] | None) -> str:
+    limit = (settings or {}).get("effective_max_upload_bytes")
+    size = f"up to {format_bytes(limit)}" if isinstance(limit, int) else "within the upload size limit"
+    return (f"Exactly one `.tf` file · UTF-8 text · not empty · {size}. The file is analysed statically: it is never "
+            f"executed, and its text is never stored.")
+
+
+def policy_preview(policy: dict[str, Any], controls: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a scan with ``policy`` will evaluate: ACTIVE controls (with severity and weight) and skipped ones."""
+    by_id = {c["id"]: c for c in controls}
+    members = [by_id.get(ref["id"], ref) for ref in policy.get("controls", [])]
+    active = [c for c in members if c.get("status") == "ACTIVE"]
+    skipped = [c for c in members if c.get("status") != "ACTIVE"]
+    return {
+        "active": [{"Control": c["control_key"], "Severity": c.get("severity", ""), "Weight": c.get("risk_weight")}
+                   for c in sorted(active, key=lambda c: (_sev_rank(c.get("severity")), c["control_key"]))],
+        "skipped": [f"{c['control_key']} ({str(c.get('status', '')).lower()})" for c in skipped],
+        "total_weight": sum(float(c.get("risk_weight") or 0) for c in active),
+        "can_scan": bool(active),
+    }
+
+
+def _sev_rank(severity: Any) -> int:
+    return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else len(SEVERITY_ORDER)
+
+
+def filter_results(results: list[dict[str, Any]], outcomes: Any = None, control: str | None = None,
+                   query: str = "") -> list[dict[str, Any]]:
+    """Resource-level results narrowed by outcome set, control key and a case-insensitive resource substring."""
+    wanted = set(outcomes) if outcomes else set(OUTCOME_ORDER)
+    q = (query or "").strip().lower()
+    return [r for r in results if r["outcome"] in wanted and (not control or r["control_key"] == control)
+            and (not q or q in str(r["resource_address"]).lower())]
+
+
+def filter_findings(findings: list[dict[str, Any]], severities: Any = None,
+                    control: str | None = None) -> list[dict[str, Any]]:
+    """Findings narrowed by severity and control, most severe first, then control and resource."""
+    wanted = set(severities) if severities else set(SEVERITY_ORDER)
+    kept = [f for f in findings if f["severity"] in wanted and (not control or f["control_key"] == control)]
+    return sorted(kept, key=lambda f: (_sev_rank(f["severity"]), f["control_key"], natural_key(f["resource_address"])))
+
+
+def natural_key(text: Any) -> tuple:
+    """Sort key that orders embedded numbers numerically: 'file.tf:4' before 'file.tf:37'."""
+    import re
+    return tuple(int(part) if part.isdigit() else part for part in re.split(r"(\d+)", str(text)))
+
+
+SCORE_ROLE = {
+    "FAIL": "Numerator and denominator",
+    "PASS": "Denominator only",
+    "INCONCLUSIVE": "Excluded: could not be decided",
+    "NOT_APPLICABLE": "Excluded: nothing in scope",
+}
+
+
+def score_breakdown_rows(aggregates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per evaluated control showing how its snapshotted weight enters the §10 formula."""
+    rows = [{"Control": a["control_key"], "Severity": a.get("severity"), "Outcome": a["outcome"].replace("_", " "),
+             "Weight used": a.get("weight_used"), "Counts toward": SCORE_ROLE.get(a["outcome"], "Excluded")}
+            for a in aggregates]
+    order = {"FAIL": 0, "PASS": 1, "INCONCLUSIVE": 2, "NOT_APPLICABLE": 3}
+    return sorted(rows, key=lambda r: (order.get(r["Outcome"].replace(" ", "_"), 9), r["Control"]))
+
+
+def score_formula_markdown(summary: dict[str, Any]) -> str:
+    num, den = summary.get("numerator"), summary.get("denominator")
+    lines = ["**Risk score = 100 × (weight of FAIL controls) ÷ (weight of PASS and FAIL controls)**", ""]
+    if not den:
+        lines.append("- Denominator = **0**: no control was conclusively assessed, so the score is **N/A** (not 0).")
+    else:
+        lines += [f"- Numerator (weight of FAIL controls) = **{_num(num)}**",
+                  f"- Denominator (weight of PASS and FAIL controls) = **{_num(den)}**",
+                  f"- 100 × {_num(num)} ÷ {_num(den)} = **{summary.get('risk_score'):.2f}**, shown as "
+                  f"**{score_text(summary)}** (rounded half up)"]
+    lines.append("- Each control counts once, however many of its resources fail. INCONCLUSIVE and NOT APPLICABLE "
+                 "controls are left out; skipped (inactive or archived) controls were not evaluated.")
+    return "\n".join(lines)

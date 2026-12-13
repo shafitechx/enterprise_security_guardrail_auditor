@@ -248,3 +248,131 @@ def test_gauge_title_says_partial_when_any_control_is_inconclusive():
 ])
 def test_assessment_label(summary, status, label):
     assert views.assessment_label(summary, status) == label
+
+
+# ----------------------------------------------------------------------------- PI-3: New Scan and Results (D115)
+
+def test_every_allow_listed_evidence_key_has_a_human_label():
+    assert set(views.EVIDENCE_LABELS) == set(views.EVIDENCE_KEYS)
+
+
+def test_evidence_markdown_is_labelled_literal_and_allow_listed():
+    md = views.evidence_markdown({"ingress_index": 0, "cidr": "0.0.0.0/0", "protocol": "-1", "raw_block": "leak",
+                                  "observed_value": False})
+    assert md.splitlines() == ["- **Ingress block**: `0`", "- **Protocol**: `-1`", "- **Source CIDR**: `0.0.0.0/0`",
+                               "- **Observed value**: `false`"]
+    assert "leak" not in md
+
+
+def test_evidence_markdown_masks_nothing_new_and_neutralises_backticks_and_newlines():
+    md = views.evidence_markdown({"masked_value": "AKIA****************", "observed_value": "a`b\nc"})
+    assert "- **Masked value**: `AKIA****************`" in md
+    assert "`a'b c`" in md
+
+
+def test_evidence_markdown_lists_declarations_and_is_empty_without_evidence():
+    md = views.evidence_markdown({"anchor": "aws_s3_bucket.a", "declarations": [
+        {"source": "companion", "attribute": "acl", "outcome": "FAIL", "observed_value": "public-read"}]})
+    assert "- **Bucket (anchor)**: `aws_s3_bucket.a`" in md
+    assert ("- **Declaration 1**: attribute `acl`, observed_value `public-read`, outcome `FAIL`, source `companion`"
+            in md)
+    assert views.evidence_markdown(None) == "" and views.evidence_markdown({"unknown": 1}) == ""
+
+
+def test_md_escape_neutralises_markdown_in_user_text():
+    assert views.md_escape("**bold** [link](x) `c`\nnext") == r"\*\*bold\*\* \[link\]\(x\) \`c\` next"
+
+
+@pytest.mark.parametrize(("value", "text"), [
+    ("2026-12-13T22:24:07.431726", "2026-12-13 22:24 UTC"),
+    ("2026-12-13 22:24:07", "2026-12-13 22:24 UTC"),
+    ("2026-12-13T23:24:07+01:00", "2026-12-13 22:24 UTC"),
+    ("2026-12-13T22:24:07Z", "2026-12-13 22:24 UTC"),
+    (None, "–"), ("", "–"), ("not a date", "not a date"),
+])
+def test_format_timestamp(value, text):
+    assert views.format_timestamp(value) == text
+
+
+@pytest.mark.parametrize(("size", "text"), [(1048576, "1 MiB"), (1572864, "1.5 MiB"), (2048, "2 KiB"),
+                                            (300, "300 bytes"), (None, "–"), (-1, "–")])
+def test_format_bytes(size, text):
+    assert views.format_bytes(size) == text
+
+
+def test_upload_rules_state_the_effective_limit_and_the_no_execution_promise():
+    rules = views.upload_rules({"effective_max_upload_bytes": 1048576})
+    assert "up to 1 MiB" in rules and "never executed" in rules and "never stored" in rules
+    assert "within the upload size limit" in views.upload_rules(None)
+
+
+CONTROLS = [{"id": 1, "control_key": "A", "status": "ACTIVE", "severity": "LOW", "risk_weight": 1.0},
+            {"id": 2, "control_key": "B", "status": "ACTIVE", "severity": "CRITICAL", "risk_weight": 10.0},
+            {"id": 3, "control_key": "C", "status": "INACTIVE", "severity": "HIGH", "risk_weight": 5.0},
+            {"id": 4, "control_key": "D", "status": "ARCHIVED", "severity": "HIGH", "risk_weight": 5.0}]
+
+
+def test_policy_preview_lists_active_controls_by_severity_and_names_skipped_ones():
+    policy = {"controls": [{"id": i, "control_key": k, "status": s}
+                           for i, k, s in ((1, "A", "ACTIVE"), (2, "B", "ACTIVE"), (3, "C", "INACTIVE"),
+                                           (4, "D", "ARCHIVED"))]}
+    preview = views.policy_preview(policy, CONTROLS)
+    assert [r["Control"] for r in preview["active"]] == ["B", "A"]
+    assert preview["total_weight"] == 11.0 and preview["can_scan"] is True
+    assert preview["skipped"] == ["C (inactive)", "D (archived)"]
+
+
+def test_policy_preview_without_active_controls_cannot_scan():
+    preview = views.policy_preview({"controls": [{"id": 3, "control_key": "C", "status": "INACTIVE"}]}, CONTROLS)
+    assert preview["can_scan"] is False and preview["active"] == [] and preview["total_weight"] == 0
+
+
+RESULTS = [{"control_key": "A", "resource_address": "aws_s3_bucket.logs", "outcome": "FAIL"},
+           {"control_key": "A", "resource_address": "aws_s3_bucket.data", "outcome": "PASS"},
+           {"control_key": "B", "resource_address": "aws_db_instance.db", "outcome": "INCONCLUSIVE"}]
+
+
+@pytest.mark.parametrize(("outcomes", "control", "query", "expected"), [
+    (None, None, "", 3),
+    (["FAIL"], None, "", 1),
+    (["FAIL", "PASS"], "A", "", 2),
+    (None, "B", "", 1),
+    (None, None, "S3_BUCKET", 2),
+    (["PASS"], None, "logs", 0),
+])
+def test_filter_results(outcomes, control, query, expected):
+    assert len(views.filter_results(RESULTS, outcomes, control, query)) == expected
+
+
+def test_filter_findings_orders_by_severity_then_control_then_natural_resource_order():
+    findings = [{"severity": "HIGH", "control_key": "B", "resource_address": "x"},
+                {"severity": "CRITICAL", "control_key": "S", "resource_address": "f.tf:37"},
+                {"severity": "CRITICAL", "control_key": "S", "resource_address": "f.tf:4"},
+                {"severity": "LOW", "control_key": "A", "resource_address": "y"}]
+    ordered = views.filter_findings(findings)
+    assert [f["resource_address"] for f in ordered] == ["f.tf:4", "f.tf:37", "x", "y"]
+    assert [f["severity"] for f in views.filter_findings(findings, ["HIGH", "LOW"])] == ["HIGH", "LOW"]
+    assert views.filter_findings(findings, None, "B") == [findings[0]]
+
+
+AGGREGATES = [{"control_key": "P", "outcome": "PASS", "severity": "HIGH", "weight_used": 5.0},
+              {"control_key": "F", "outcome": "FAIL", "severity": "CRITICAL", "weight_used": 10.0},
+              {"control_key": "I", "outcome": "INCONCLUSIVE", "severity": "LOW", "weight_used": 1.0},
+              {"control_key": "N", "outcome": "NOT_APPLICABLE", "severity": "MEDIUM", "weight_used": 2.0}]
+
+
+def test_score_breakdown_shows_how_each_weight_enters_the_formula():
+    rows = views.score_breakdown_rows(AGGREGATES)
+    assert [(r["Control"], r["Counts toward"]) for r in rows] == [
+        ("F", "Numerator and denominator"), ("P", "Denominator only"),
+        ("I", "Excluded: could not be decided"), ("N", "Excluded: nothing in scope")]
+    numerator = sum(r["Weight used"] for r in rows if r["Counts toward"] == "Numerator and denominator")
+    denominator = numerator + sum(r["Weight used"] for r in rows if r["Counts toward"] == "Denominator only")
+    assert (numerator, denominator) == (10.0, 15.0)
+
+
+def test_score_formula_markdown_gives_numbers_or_explains_na():
+    md = views.score_formula_markdown(SCORED)
+    assert "Numerator (weight of FAIL controls) = **15**" in md and "**37.50**" in md and "**38**" in md
+    na = views.score_formula_markdown(NA)
+    assert "Denominator = **0**" in na and "**N/A** (not 0)" in na

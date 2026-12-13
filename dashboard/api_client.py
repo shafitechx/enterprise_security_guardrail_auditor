@@ -91,3 +91,6 @@ class ApiClient:
 
     def get_findings(self, scan_id: int) -> list[dict[str, Any]]:
         return self._request("GET", f"/api/scans/{scan_id}/findings")
+
+    def get_settings(self) -> dict[str, Any]:
+        return self._request("GET", "/api/settings")

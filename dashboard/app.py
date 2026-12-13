@@ -56,7 +56,7 @@ def open_results(scan_id: int) -> None:
 
 # ----------------------------------------------------------------------------- shared risk panel
 
-def render_risk_panel(summary: dict[str, Any], key: str) -> None:
+def render_risk_panel(summary: dict[str, Any], key: str, explain: bool = True) -> None:
     if summary.get("status") == "FAILED":
         st.error(views.error_text(summary.get("error_code") or "FAILED", "The scan failed; no results were stored."))
         return
@@ -78,7 +78,8 @@ def render_risk_panel(summary: dict[str, Any], key: str) -> None:
                     config={"displayModeBar": False})
     st.caption(" · ".join(f"{views.outcome_label(o)}: {(summary.get('outcome_counts') or {}).get(o, 0)}"
                           for o in views.OUTCOME_ORDER))
-    st.info(views.score_explanation(summary))
+    if explain:
+        st.info(views.score_explanation(summary))
 
 
 # ----------------------------------------------------------------------------- pages
@@ -191,23 +192,55 @@ def page_policies(api: ApiClient) -> None:
 
 
 def page_new_scan(api: ApiClient) -> None:
+    """Choose a policy (with a preview of what will run), upload one .tf file, run. The last result stays on the
+    page until the next scan (D115)."""
     page_header("New Scan")
     policies = call(api.list_policies)
-    if policies is None:
+    controls = call(api.list_controls)
+    if policies is None or controls is None:
         return
-    active = {f"{p['policy_key']}: {p['name']}": p["id"] for p in policies if p["status"] == "ACTIVE"}
+    active = {f"{p['policy_key']}: {p['name']}": p for p in policies if p["status"] == "ACTIVE"}
     if not active:
         st.warning("No ACTIVE policy. Activate one under **Policies** first.")
         return
-    policy_label = st.selectbox("Policy (ACTIVE only)", list(active), key="scan-policy")
+
+    st.subheader("1. Choose a policy")
+    policy = active[st.selectbox("Policy (ACTIVE only)", list(active), key="scan-policy")]
+    preview = views.policy_preview(policy, controls)
+    if policy.get("description"):
+        st.caption(views.md_escape(policy["description"]))
+    if preview["can_scan"]:
+        st.markdown(f"**{len(preview['active'])} ACTIVE control(s)** will be evaluated "
+                    f"(total weight {views._num(preview['total_weight'])}).")
+        with st.expander("Controls in this policy"):
+            st.dataframe(preview["active"], hide_index=True)
+            if preview["skipped"]:
+                st.caption("Skipped (not evaluated): " + ", ".join(preview["skipped"]))
+    else:
+        st.warning("This policy has no ACTIVE control, so it cannot be used for a scan. Activate a control under "
+                   "**Controls** or edit the policy under **Policies**.")
+
+    st.subheader("2. Upload a Terraform file")
+    settings = call(api.get_settings)
+    st.caption(views.upload_rules(settings))
     upload = st.file_uploader("Terraform file (.tf)", type=["tf"], key="scan-file")
-    if st.button("Run scan", type="primary", disabled=upload is None, key="scan-run"):
-        summary = call(api.create_scan, upload.name, upload.getvalue(), active[policy_label])
+
+    st.subheader("3. Run the assessment")
+    if st.button("Run scan", type="primary", disabled=upload is None or not preview["can_scan"], key="scan-run"):
+        st.session_state.pop("new-scan-result", None)
+        with st.spinner(f"Assessing {upload.name} against {policy['policy_key']}…"):
+            summary = call(api.create_scan, upload.name, upload.getvalue(), policy["id"])
         if summary is not None:
             st.session_state["scan_id"] = summary["scan_id"]
-            st.success(f"Scan #{summary['scan_id']} completed.")
-            render_risk_panel(summary, "new-scan")
-            st.button("Open full results", on_click=open_results, args=(summary["scan_id"],), key="open-new")
+            st.session_state["new-scan-result"] = summary
+    result = st.session_state.get("new-scan-result")
+    if result is not None:
+        st.success(f"Scan #{result['scan_id']} completed.")
+        st.caption(f"{result.get('filename', '')} · policy {result.get('policy_key', '')} · "
+                   f"{views.format_timestamp(result.get('completed_at'))}")
+        render_risk_panel(result, f"new-scan-{result['scan_id']}")
+        st.button("Open full results", on_click=open_results, args=(result["scan_id"],), key="open-new",
+                  type="primary")
 
 
 def _scan_picker(api: ApiClient, label: str, key: str) -> int | None:
@@ -217,13 +250,16 @@ def _scan_picker(api: ApiClient, label: str, key: str) -> int | None:
             st.info("No scans yet. Run one from **New Scan**.")
         return None
     ids = [s["scan_id"] for s in scans]
-    names = {s["scan_id"]: f"#{s['scan_id']} {s['filename']} · {s['status']} · {s['created_at']}" for s in scans}
+    names = {s["scan_id"]: (f"#{s['scan_id']} · {s['filename']} · {(s.get('summary') or {}).get('policy_key', '')} · "
+                            f"{s['status']} · {views.format_timestamp(s['created_at'])}") for s in scans}
     current = st.session_state.get("scan_id")
     return st.selectbox(label, ids, index=ids.index(current) if current in ids else 0,
                         format_func=names.get, key=key)
 
 
 def page_results(api: ApiClient) -> None:
+    """One scan: verdict and risk panel, then tabs. The aggregate (per-control) and resource-level views stay
+    separate, findings are shown once with readable evidence, and the score has its own explanation tab (D115)."""
     page_header("Results")
     scan_id = _scan_picker(api, "Scan", "results-pick")
     if scan_id is None:
@@ -233,35 +269,77 @@ def page_results(api: ApiClient) -> None:
     if detail is None:
         return
     summary = {**(detail.get("summary") or {}), "status": detail["status"], "error_code": detail.get("error_code")}
-    render_risk_panel(summary, f"results-{scan_id}")
+    st.caption(f"Scan #{scan_id} · file `{detail.get('filename', '')}` · policy "
+               f"{views.md_escape(summary.get('policy_key', ''))} · "
+               f"{views.format_timestamp(detail.get('completed_at') or detail.get('created_at'))} · "
+               f"SHA-256 `{str(detail.get('sha256', ''))[:12]}…`")
+    render_risk_panel(summary, f"results-{scan_id}", explain=False)
     if detail["status"] != "COMPLETED":
         return
 
-    st.subheader("Control outcomes (one row per control)")
-    st.caption("One row per control. INCONCLUSIVE and NOT_APPLICABLE controls are excluded from the score.")
-    st.dataframe(views.aggregate_rows(detail["aggregates"], detail.get("snapshot")), hide_index=True)
-    if detail.get("skipped"):
-        st.markdown("**Skipped controls**")
-        st.dataframe([{"Control": s["control_key"], "Reason": s["reason"]} for s in detail["skipped"]],
-                     hide_index=True)
-
-    st.subheader("Resource-level results")
-    st.caption("One row per control and resource. Evidence is redacted and allow-listed; "
-               "for INCONCLUSIVE rows the explanation is the reason.")
-    st.dataframe(views.result_rows(detail["results"]), hide_index=True)
-
     findings = call(api.get_findings, scan_id)
-    st.subheader(f"Findings ({len(findings or [])})")
-    if findings:
-        st.dataframe(views.finding_rows(findings), hide_index=True)
-        for f in findings:
-            with st.expander(f"{f['severity']} · {f['control_key']} · {f['resource_address']}"):
-                st.markdown(f"**{f['title']}**")
-                st.markdown(f"**Remediation:** {f['remediation']}")
-                st.code(views.evidence_text(f.get("evidence")) or "{}", language="json")
-    elif findings == []:
-        level, message = views.no_findings_message(summary)
-        getattr(st, level)(message)
+    tab_controls, tab_resources, tab_findings, tab_score = st.tabs([
+        f"Control outcomes ({len(detail['aggregates'])})", f"Resource results ({len(detail['results'])})",
+        f"Findings ({len(findings or [])})", "How the score is calculated"])
+
+    with tab_controls:
+        st.subheader("Control outcomes (one row per control)")
+        st.caption("This is the view the risk score uses: one outcome per control, however many resources it "
+                   "covers. INCONCLUSIVE and NOT APPLICABLE controls are left out of the score.")
+        st.dataframe(views.aggregate_rows(detail["aggregates"], detail.get("snapshot")), hide_index=True,
+                     column_config={"Reason": st.column_config.TextColumn(width="large")})
+        if detail.get("skipped"):
+            st.markdown("**Skipped controls** (inactive or archived when the scan ran; not evaluated)")
+            st.dataframe([{"Control": s["control_key"], "Reason": s["reason"]} for s in detail["skipped"]],
+                         hide_index=True)
+
+    with tab_resources:
+        st.subheader("Resource-level results")
+        st.caption("One row per control and resource. For INCONCLUSIVE rows the explanation says why the file did "
+                   "not contain enough to decide. Evidence is redacted.")
+        results = detail["results"]
+        f1, f2, f3 = st.columns([2, 2, 2])
+        outcomes = f1.multiselect("Outcome", views.OUTCOME_ORDER, default=list(views.OUTCOME_ORDER),
+                                  format_func=lambda o: o.replace("_", " "), key=f"res-outcome-{scan_id}")
+        keys = sorted({r["control_key"] for r in results})
+        control = f2.selectbox("Control", ["All controls", *keys], key=f"res-control-{scan_id}")
+        query = f3.text_input("Resource contains", key=f"res-query-{scan_id}")
+        shown = views.filter_results(results, outcomes, None if control == "All controls" else control, query)
+        st.caption(f"Showing {len(shown)} of {len(results)} results.")
+        st.dataframe(views.result_rows(shown), hide_index=True,
+                     column_config={"Explanation / reason": st.column_config.TextColumn(width="large")})
+
+    with tab_findings:
+        st.subheader(f"Findings ({len(findings or [])})")
+        if findings:
+            st.caption("One finding per failing resource, most severe first. Evidence is redacted: secret values are "
+                       "masked and no source text is shown.")
+            g1, g2 = st.columns(2)
+            severities = g1.multiselect("Severity", views.SEVERITY_ORDER, default=list(views.SEVERITY_ORDER),
+                                        key=f"fnd-sev-{scan_id}")
+            fkeys = sorted({f["control_key"] for f in findings})
+            fcontrol = g2.selectbox("Control", ["All controls", *fkeys], key=f"fnd-control-{scan_id}")
+            shown_f = views.filter_findings(findings, severities, None if fcontrol == "All controls" else fcontrol)
+            st.caption(f"Showing {len(shown_f)} of {len(findings)} findings.")
+            for f in shown_f:
+                with st.expander(f"{f['severity']} · {f['control_key']} · {f['resource_address']}"):
+                    st.markdown(f"**{views.md_escape(f['title'])}**")
+                    if f.get("description"):
+                        st.markdown(views.md_escape(f["description"]))
+                    st.markdown(f"**Resource:** `{f['resource_address']}` · **Severity:** {f['severity']} · "
+                                f"**Weight used:** {views._num(f.get('weight_used'))}")
+                    evidence = views.evidence_markdown(f.get("evidence"))
+                    st.markdown("**Evidence (redacted)**\n\n" + (evidence or "_No evidence recorded._"))
+                    st.markdown(f"**Remediation:** {f['remediation']}")
+        elif findings == []:
+            level, message = views.no_findings_message(summary)
+            getattr(st, level)(message)
+
+    with tab_score:
+        st.subheader("How the score is calculated")
+        st.markdown(views.score_formula_markdown(summary))
+        st.dataframe(views.score_breakdown_rows(detail["aggregates"]), hide_index=True)
+        st.info(views.score_explanation(summary))
 
 
 def page_history(api: ApiClient) -> None:
