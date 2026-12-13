@@ -470,3 +470,98 @@ def policy_rows(policies: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def policies_using(control_id: int, policies: list[dict[str, Any]]) -> list[str]:
     return [p["policy_key"] for p in policies if control_id in p.get("control_ids", [])]
+
+
+# ----------------------------------------------------------------------------- PI-5: Dashboard and History (D117)
+
+def latest_completed(scans: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Newest COMPLETED scan (the API lists newest first), or None."""
+    return next((s for s in scans if s.get("status") == "COMPLETED"), None)
+
+
+def findings_count(summary: dict[str, Any]) -> int:
+    """Failing resources = findings (one per FAIL result), from the stored per-control affected counts."""
+    return int(sum((summary.get("affected_resources_by_control") or {}).values()))
+
+
+def dashboard_kpis(scans: list[dict[str, Any]], controls: list[dict[str, Any]],
+                   policies: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """(label, value, hint) for the KPI row. Configuration figures are shown even before the first scan."""
+    completed = sum(1 for s in scans if s.get("status") == "COMPLETED")
+    failed = len(scans) - completed
+    latest = latest_completed(scans)
+    active_controls = sum(1 for c in controls if c.get("status") == "ACTIVE")
+    ready = sum(1 for r in policy_rows(policies) if r["Ready to scan"] == "Yes")
+    kpis = [("Scans run", str(len(scans)), f"{completed} completed · {failed} failed to parse")]
+    if latest is not None:
+        summary = latest.get("summary") or {}
+        kpis.append(("Findings in latest scan", str(findings_count(summary)),
+                     f"{(summary.get('outcome_counts') or {}).get('FAIL', 0)} failed control(s)"))
+    kpis += [("ACTIVE controls", f"{active_controls} of {len(controls)}", "evaluated when their policy is used"),
+             ("Policies ready to scan", f"{ready} of {len(policies)}", "ACTIVE with at least one ACTIVE control")]
+    return kpis
+
+
+def scan_rows(scans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """History / recent-scans table: one row per scan with its verdict and formatted time."""
+    return [{
+        "Scan": s["scan_id"], "File": s["filename"], "Policy": (s.get("summary") or {}).get("policy_key"),
+        "Status": s["status"], "Risk score": score_text(s.get("summary") or {}),
+        "Assessment": assessment_label(s.get("summary") or {}, s["status"]),
+        "Error": s.get("error_code") or "", "Created (UTC)": format_timestamp(s["created_at"]),
+    } for s in scans]
+
+
+def filter_scans(scans: list[dict[str, Any]], status: str | None = None, policy: str | None = None,
+                 query: str = "") -> list[dict[str, Any]]:
+    q = (query or "").strip().lower()
+    return [s for s in scans if (not status or s.get("status") == status)
+            and (not policy or (s.get("summary") or {}).get("policy_key") == policy)
+            and (not q or q in str(s.get("filename", "")).lower())]
+
+
+def snapshot_overview(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """The non-control parts of a scan snapshot as readable (Item, Value) rows. Never includes source text: the
+    snapshot itself holds only metadata (REQUIREMENTS §13.1)."""
+    snap = snapshot or {}
+    scan, source, policy = snap.get("scan") or {}, snap.get("source") or {}, snap.get("policy") or {}
+    settings, app = snap.get("settings") or {}, snap.get("app") or {}
+    weights = settings.get("severity_weights") or {}
+    rows = [
+        ("Scan status", scan.get("status")), ("Error code", scan.get("error_code") or "none"),
+        ("Started", format_timestamp(scan.get("created_at"))), ("Completed", format_timestamp(scan.get("completed_at"))),
+        ("File", source.get("filename")), ("Size", format_bytes(source.get("byte_size"))),
+        ("SHA-256", source.get("sha256")),
+        ("Policy", f"{policy.get('policy_key')}: {policy.get('name')}"), ("Policy status at scan", policy.get("status")),
+        ("Controls in policy", len(policy.get("control_keys") or [])),
+        ("Skipped controls", ", ".join(f"{s['control_key']} ({s['reason']})" for s in snap.get("skipped") or [])
+         or "none"),
+        ("Default severity weights", ", ".join(f"{k} {_num(v)}" for k, v in weights.items()) or "–"),
+        ("Upload limit", f"{format_bytes(settings.get('max_upload_bytes'))} (source: "
+                         f"{settings.get('max_upload_bytes_source', '–')})"),
+        ("GuardRail version", f"{app.get('version')} (commit {app.get('git_commit') or 'unknown'})"),
+        ("python-hcl2", app.get("python_hcl2")),
+        ("Schema versions", f"normaliser {app.get('normalizer_schema')}, evaluators {app.get('evaluator_schema')}"),
+    ]
+    return [{"Item": k, "Value": "" if v is None else str(v)} for k, v in rows]
+
+
+def snapshot_control_rows(snapshot: dict[str, Any], current: list[dict[str, Any]] | None = None) -> list[dict]:
+    """Controls as they were at scan time, next to their current weight and status, to show that past results are
+    interpreted with the saved configuration (REQUIREMENTS §13.1, §20 demo step 8)."""
+    now = {c["control_key"]: c for c in current or []}
+    rows = []
+    for c in (snapshot or {}).get("controls") or []:
+        live = now.get(c["control_key"])
+        changed = live is not None and (live.get("risk_weight") != c.get("risk_weight")
+                                        or live.get("severity") != c.get("severity")
+                                        or live.get("status") != c.get("status_at_scan"))
+        rows.append({
+            "Control": c["control_key"], "Severity at scan": c.get("severity"),
+            "Weight used": "not evaluated" if c.get("weight_used") is None else _num(c.get("weight_used")),
+            "Status at scan": c.get("status_at_scan"),
+            "Weight now": "–" if live is None else _num(live.get("risk_weight")),
+            "Status now": "–" if live is None else live.get("status"),
+            "Changed since this scan": "Yes" if changed else "No",
+        })
+    return rows

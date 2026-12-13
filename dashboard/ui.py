@@ -160,3 +160,14 @@ ARCHIVE_CONTROL_WARNING = ("Archiving is **permanent**. The control will be skip
                            "re-activated. Past scans keep their results. Policies that include it keep the "
                            "reference and report it as skipped.")
 ARCHIVE_POLICY_CONFIRM = "I understand that archiving this policy is permanent and it can no longer be used for scans."
+
+# ----------------------------------------------------------------------------- PI-5: Dashboard (D117)
+
+GETTING_STARTED = (
+    ("1. Review the controls", "Ten reusable security checks are ready to use. Each has a severity, a weight and "
+     "remediation advice.", "Controls", "start-controls"),
+    ("2. Pick a policy", "A policy is a named set of controls. AWS-PRODUCTION uses all ten; you can create your own.",
+     "Policies", "start-policies"),
+    ("3. Scan a Terraform file", "Upload one .tf file. Sample files are in tests/fixtures/: secure.tf, insecure.tf "
+     "and ambiguous.tf.", "New Scan", "start-scan"),
+)

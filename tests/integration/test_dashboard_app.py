@@ -559,3 +559,93 @@ def test_policies_table_and_editor_say_whether_a_policy_can_scan(api_url, client
     pick = at.selectbox(key="pol-pick")
     pick.set_value(_policy(client, "ONLY-RDS")["id"]).run()
     assert any("no ACTIVE control" in w.value for w in at.warning)
+
+
+# ----------------------------------------------------------------------------- Dashboard and History (PI-5, D117)
+
+def _broken(client) -> int:
+    from tests.helpers import upload
+
+    return upload(client, b'resource "aws_s3_bucket" "x" {', "AWS-PRODUCTION", filename="broken.tf").json()[
+        "error"]["scan_id"]
+
+
+def test_dashboard_without_scans_shows_configuration_and_getting_started(api_url):
+    at = open_page("Dashboard")
+    text = everything_shown(at)
+    assert "ACTIVE controls" in text and "10 of 10" in text and "Policies ready to scan" in text and "3 of 3" in text
+    assert "Getting started" in [s.value for s in at.subheader]
+    at.button(key="start-scan").click().run()
+    assert at.session_state["page"] == "New Scan" and at.header[0].value == "New Scan"
+
+
+def test_dashboard_reports_a_newer_failed_scan_and_shows_the_latest_completed_one(api_url, client):
+    completed = scan(client, "insecure.tf")
+    failed = _broken(client)
+    at = open_page("Dashboard")
+    assert any(w.value.startswith(f"The most recent scan #{failed} (`broken.tf`) failed with **PARSE_ERROR**")
+               for w in at.warning)
+    assert f"Latest completed scan #{completed}: insecure.tf" in [s.value for s in at.subheader]
+    assert gauges(at)[0]["data"][0]["value"] == 100
+    text = everything_shown(at)
+    assert "Findings in latest scan" in text and ">14<" in text
+    at.button(key="open-latest").click().run()
+    assert at.session_state["scan_id"] == completed
+
+
+def test_dashboard_with_only_failed_scans_does_not_break(api_url, client):
+    failed = _broken(client)
+    at = open_page("Dashboard")
+    assert any(f"#{failed}" in w.value for w in at.warning)
+    assert gauges(at) == [] and not at.exception
+    assert list(at.dataframe[0].value["Assessment"]) == ["Scan failed"]
+
+
+def test_dashboard_lists_recent_scans_and_links_to_history(api_url, client):
+    ids = [scan(client, "secure.tf") for _ in range(6)]
+    at = open_page("Dashboard")
+    recent = at.dataframe[-1].value
+    assert list(recent["Scan"]) == ids[::-1][:5]
+    assert "Showing the 5 most recent of 6 scans." in [c.value for c in at.caption]
+    at.button(key="open-history").click().run()
+    assert at.header[0].value == "History"
+
+
+def test_history_filters_by_status_policy_and_file_name(api_url, client):
+    scan(client, "secure.tf")
+    scan(client, "insecure.tf", "AWS-STORAGE")
+    failed = _broken(client)
+    at = open_page("History")
+    assert len(at.dataframe[0].value) == 3
+    at.selectbox(key="hist-status").set_value("FAILED").run()
+    assert list(at.dataframe[0].value["Scan"]) == [failed]
+    at.selectbox(key="hist-status").set_value("").run()
+    at.selectbox(key="hist-policy").set_value("AWS-STORAGE").run()
+    assert list(at.dataframe[0].value["File"]) == ["insecure.tf"]
+    at.selectbox(key="hist-policy").set_value("").run()
+    at.text_input(key="hist-query").input("BROKEN").run()  # case-insensitive substring of the file name
+    assert list(at.dataframe[0].value["File"]) == ["broken.tf"]
+    assert "Showing 1 of 3 scans, newest first." in [c.value for c in at.caption]
+
+
+def test_history_snapshot_shows_weights_at_scan_time_next_to_current_ones(api_url, client):
+    from tests.helpers import control_id
+
+    scan_id = scan(client, "insecure.tf")
+    client.put(f"/api/controls/{control_id(client, 'TF-AWS-SG-SSH-OPEN')}", json={"risk_weight": 7.0})
+    at = open_page("History", scan_id=scan_id)
+    overview = [df.value for df in at.dataframe if list(df.value.columns) == ["Item", "Value"]][0]
+    items = dict(zip(overview["Item"], overview["Value"]))
+    assert items["File"] == "insecure.tf" and len(items["SHA-256"]) == 64
+    controls = [df.value for df in at.dataframe if "Changed since this scan" in df.value.columns][0]
+    ssh = controls[controls["Control"] == "TF-AWS-SG-SSH-OPEN"].iloc[0]
+    assert (ssh["Weight used"], ssh["Weight now"], ssh["Changed since this scan"]) == ("10", "7", "Yes")
+    assert list(controls["Changed since this scan"]).count("Yes") == 1
+    assert "hunter2-fake-insecure" not in everything_shown(at) and "AKIAIOSFODNN7EXAMPLE" not in everything_shown(at)
+
+
+def test_history_detail_of_a_failed_scan_explains_it(api_url, client):
+    failed = _broken(client)
+    at = open_page("History", scan_id=failed)
+    assert any(w.value.startswith("This scan failed with **PARSE_ERROR**") for w in at.warning)
+    assert not [b for b in at.button if b.key == "history-open"]

@@ -61,6 +61,10 @@ def page_header(page: str) -> None:
         st.markdown(how)
 
 
+def go_to(page: str) -> None:
+    st.session_state["page"] = page
+
+
 def open_results(scan_id: int) -> None:
     st.session_state["scan_id"] = scan_id
     st.session_state["page"] = "Results"
@@ -97,21 +101,51 @@ def render_risk_panel(summary: dict[str, Any], key: str, explain: bool = True) -
 # ----------------------------------------------------------------------------- pages
 
 def page_dashboard(api: ApiClient) -> None:
+    """KPI row, the latest completed scan (a newer FAILED scan is reported, not shown as the result), recent scans,
+    and a getting-started path when nothing has been scanned yet (D117)."""
     page_header("Dashboard")
     scans = call(api.list_scans)
     if scans is None:
         return
+    controls = call(api.list_controls) or []
+    policies = call(api.list_policies) or []
+    kpis = views.dashboard_kpis(scans, controls, policies)
+    for col, (label, value, hint) in zip(st.columns(len(kpis)), kpis):
+        col.markdown(ui.kpi_card(label, value, hint), unsafe_allow_html=True)
+
     if not scans:
         st.info("No scans yet. Run one from **New Scan**.")
+        st.subheader("Getting started")
+        steps = st.columns(3)
+        for col, (title, text, page, key) in zip(steps, ui.GETTING_STARTED):
+            with col:
+                st.markdown(f"**{title}**")
+                st.caption(text)
+                st.button(f"Go to {page}", on_click=go_to, args=(page,), key=key)
         return
-    latest = scans[0]
-    summary = latest.get("summary") or {}
-    st.subheader(f"Latest scan #{latest['scan_id']}: {latest['filename']}")
-    st.write(f"Policy **{summary.get('policy_key', latest.get('policy_id'))}** "
-             f"({summary.get('policy_name', '')}) · {latest.get('completed_at') or latest.get('created_at')} UTC "
-             f"· status {latest['status']}")
-    render_risk_panel({**summary, "status": latest["status"], "error_code": latest.get("error_code")}, "dashboard")
-    st.button("Open full results", on_click=open_results, args=(latest["scan_id"],), key="open-latest")
+
+    latest, completed = scans[0], views.latest_completed(scans)
+    if latest["status"] == "FAILED":
+        st.warning(f"The most recent scan #{latest['scan_id']} (`{latest['filename']}`) failed with "
+                   f"**{latest.get('error_code') or 'FAILED'}**: the file could not be parsed, so no results were "
+                   f"stored." + (" Showing the latest completed scan instead." if completed else ""))
+    if completed is not None:
+        summary = completed.get("summary") or {}
+        prefix = "Latest scan" if completed is latest else "Latest completed scan"
+        st.subheader(f"{prefix} #{completed['scan_id']}: {completed['filename']}")
+        st.caption(f"Policy {summary.get('policy_key', completed.get('policy_id'))}: "
+                   f"{views.md_escape(summary.get('policy_name', ''))} · "
+                   f"{views.format_timestamp(completed.get('completed_at') or completed.get('created_at'))}")
+        render_risk_panel({**summary, "status": completed["status"], "error_code": completed.get("error_code")},
+                          "dashboard")
+        st.button("Open full results", on_click=open_results, args=(completed["scan_id"],), key="open-latest",
+                  type="primary")
+
+    st.subheader("Recent scans")
+    st.dataframe(views.scan_rows(scans[:5]), hide_index=True)
+    if len(scans) > 5:
+        st.caption(f"Showing the 5 most recent of {len(scans)} scans.")
+    st.button("Open History", on_click=go_to, args=("History",), key="open-history")
 
 
 def page_controls(api: ApiClient) -> None:
@@ -422,6 +456,8 @@ def page_results(api: ApiClient) -> None:
 
 
 def page_history(api: ApiClient) -> None:
+    """Every scan with filters, then one scan's saved snapshot as readable tables, with each control's weight and
+    status at scan time next to its current values (D117)."""
     page_header("History")
     scans = call(api.list_scans)
     if scans is None:
@@ -429,22 +465,42 @@ def page_history(api: ApiClient) -> None:
     if not scans:
         st.info("No scans yet.")
         return
-    st.dataframe([{
-        "Scan": s["scan_id"], "File": s["filename"], "Policy": (s.get("summary") or {}).get("policy_key"),
-        "Status": s["status"], "Risk score": views.score_text(s.get("summary") or {}),
-        "Assessment": views.assessment_label(s.get("summary") or {}, s["status"]),
-        "Error": s.get("error_code") or "", "Created (UTC)": s["created_at"],
-    } for s in scans], hide_index=True)
-    scan_id = _scan_picker(api, "Scan detail", "history-pick")
+    f1, f2, f3 = st.columns(3)
+    status = f1.selectbox("Status", ("", "COMPLETED", "FAILED"), key="hist-status",
+                          format_func=lambda v: v or "All statuses")
+    policy_keys = sorted({(s.get("summary") or {}).get("policy_key") or "" for s in scans} - {""})
+    policy = f2.selectbox("Policy", ("", *policy_keys), key="hist-policy", format_func=lambda v: v or "All policies")
+    query = f3.text_input("File name contains", key="hist-query")
+    shown = views.filter_scans(scans, status, policy, query)
+    st.caption(f"Showing {len(shown)} of {len(scans)} scans, newest first.")
+    st.dataframe(views.scan_rows(shown), hide_index=True)
+
+    st.subheader("Scan detail")
+    scan_id = _scan_picker(api, "Scan", "history-pick")
     if scan_id is None:
         return
     detail = call(api.get_scan, scan_id)
     if detail is None:
         return
-    st.write(f"SHA-256 `{detail['sha256']}` · {detail['byte_size']} bytes · status {detail['status']}")
-    st.button("Open in Results", on_click=open_results, args=(scan_id,), key="history-open")
-    st.markdown("**Saved snapshot** (configuration as it was when the scan ran)")
-    st.json(detail.get("snapshot") or {}, expanded=False)
+    summary = detail.get("summary") or {}
+    st.markdown(ui.status_pill(detail["status"]) + " " +
+                ui.pill(views.assessment_label(summary, detail["status"]), theme.NEUTRAL_PILL),
+                unsafe_allow_html=True)
+    if detail["status"] == "FAILED":
+        st.warning(f"This scan failed with **{detail.get('error_code') or 'FAILED'}**: the file could not be parsed, "
+                   f"so no results were stored. The snapshot below still records what the scan was run with.")
+    else:
+        st.button("Open in Results", on_click=open_results, args=(scan_id,), key="history-open")
+
+    st.markdown("**Saved snapshot**: the configuration exactly as it was when this scan ran. Later edits to "
+                "controls or policies do not change how this result is read.")
+    snapshot = detail.get("snapshot") or {}
+    st.dataframe(views.snapshot_overview(snapshot), hide_index=True,
+                 column_config={"Value": st.column_config.TextColumn(width="large")})
+    st.markdown("**Controls at scan time**, compared with their current settings")
+    st.dataframe(views.snapshot_control_rows(snapshot, call(api.list_controls) or []), hide_index=True)
+    with st.expander("Raw snapshot (JSON)"):
+        st.json(snapshot, expanded=False)
 
 
 RENDERERS: dict[str, Callable[[ApiClient], None]] = {

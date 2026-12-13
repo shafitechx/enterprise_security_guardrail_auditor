@@ -428,3 +428,91 @@ def test_parameter_hints_cover_every_evaluator_and_name_every_schema_field():
     for evaluator, model in PARAMS_BY_EVALUATOR.items():
         for field in model.model_fields:
             assert f"`{field}`" in ui.PARAMETER_HINTS[evaluator], (evaluator, field)
+
+
+# ----------------------------------------------------------------------------- PI-5: Dashboard and History (D117)
+
+def _scan(i, status="COMPLETED", policy="AWS-PRODUCTION", filename="main.tf", **summary):
+    return {"scan_id": i, "status": status, "filename": filename, "created_at": "2026-12-13T22:24:07.4",
+            "error_code": "PARSE_ERROR" if status == "FAILED" else None,
+            "summary": {"policy_key": policy, **summary}}
+
+
+def test_latest_completed_skips_newer_failed_scans():
+    scans = [_scan(3, "FAILED"), _scan(2), _scan(1)]
+    assert views.latest_completed(scans)["scan_id"] == 2
+    assert views.latest_completed([_scan(1, "FAILED")]) is None and views.latest_completed([]) is None
+
+
+def test_findings_count_is_the_number_of_failing_resources():
+    assert views.findings_count({"affected_resources_by_control": {"A": 2, "B": 1, "C": 0}}) == 3
+    assert views.findings_count({}) == 0
+
+
+def test_dashboard_kpis_before_and_after_scans():
+    controls = [{"status": "ACTIVE"}] * 9 + [{"status": "ARCHIVED"}]
+    policies = [{"id": 1, "policy_key": "P", "name": "n", "status": "ACTIVE", "control_ids": [1],
+                 "controls": [{"control_key": "A", "status": "ACTIVE"}]}]
+    assert views.dashboard_kpis([], controls, policies) == [
+        ("Scans run", "0", "0 completed · 0 failed to parse"),
+        ("ACTIVE controls", "9 of 10", "evaluated when their policy is used"),
+        ("Policies ready to scan", "1 of 1", "ACTIVE with at least one ACTIVE control")]
+    scans = [_scan(2, "FAILED"), _scan(1, outcome_counts={"FAIL": 2}, affected_resources_by_control={"A": 3, "B": 1})]
+    kpis = views.dashboard_kpis(scans, controls, policies)
+    assert kpis[0] == ("Scans run", "2", "1 completed · 1 failed to parse")
+    assert kpis[1] == ("Findings in latest scan", "4", "2 failed control(s)")
+
+
+def test_scan_rows_show_verdict_and_readable_time():
+    (row,) = views.scan_rows([_scan(1, outcome_counts={"INCONCLUSIVE": 2, "PASS": 1}, risk_score_display=0)])
+    assert row["Assessment"] == "Incomplete (2 inconclusive)" and row["Created (UTC)"] == "2026-12-13 22:24 UTC"
+    assert row["Risk score"] == "0" and row["Policy"] == "AWS-PRODUCTION"
+
+
+@pytest.mark.parametrize(("status", "policy", "query", "ids"), [
+    (None, None, "", [3, 2, 1]), ("FAILED", None, "", [3]), (None, "AWS-STORAGE", "", [2]),
+    (None, None, "SECURE", [1]), ("COMPLETED", "AWS-PRODUCTION", "", [1]),
+])
+def test_filter_scans(status, policy, query, ids):
+    scans = [_scan(3, "FAILED", filename="bad.tf"), _scan(2, policy="AWS-STORAGE", filename="s3.tf"),
+             _scan(1, filename="secure.tf")]
+    assert [s["scan_id"] for s in views.filter_scans(scans, status, policy, query)] == ids
+
+
+SNAPSHOT = {
+    "schema_version": "1",
+    "app": {"version": "0.1.0", "git_commit": "abc1234", "python_hcl2": "8.2.0", "normalizer_schema": "1",
+            "evaluator_schema": "1"},
+    "source": {"filename": "main.tf", "sha256": "f" * 64, "byte_size": 2048},
+    "policy": {"policy_key": "P", "name": "Policy", "status": "ACTIVE", "control_keys": ["A", "B", "C"]},
+    "controls": [
+        {"control_key": "A", "severity": "HIGH", "risk_weight": 5.0, "weight_used": 5.0, "status_at_scan": "ACTIVE"},
+        {"control_key": "B", "severity": "LOW", "risk_weight": 1.0, "weight_used": 1.0, "status_at_scan": "ACTIVE"},
+        {"control_key": "C", "severity": "LOW", "risk_weight": 1.0, "weight_used": None,
+         "status_at_scan": "INACTIVE"}],
+    "skipped": [{"control_key": "C", "reason": "skipped (inactive)"}],
+    "settings": {"severity_weights": {"CRITICAL": 10.0, "HIGH": 5.0}, "max_upload_bytes": 1048576,
+                 "max_upload_bytes_source": "setting"},
+    "scan": {"status": "COMPLETED", "error_code": None, "created_at": "2026-12-13T22:24:07",
+             "completed_at": "2026-12-13T22:24:08"},
+}
+
+
+def test_snapshot_overview_is_readable_metadata():
+    rows = {r["Item"]: r["Value"] for r in views.snapshot_overview(SNAPSHOT)}
+    assert rows["File"] == "main.tf" and rows["Size"] == "2 KiB" and rows["SHA-256"] == "f" * 64
+    assert rows["Policy"] == "P: Policy" and rows["Controls in policy"] == "3"
+    assert rows["Skipped controls"] == "C (skipped (inactive))"
+    assert rows["Default severity weights"] == "CRITICAL 10, HIGH 5"
+    assert rows["Upload limit"] == "1 MiB (source: setting)" and rows["Completed"] == "2026-12-13 22:24 UTC"
+    assert all(isinstance(v, str) for v in rows.values())
+    assert views.snapshot_overview({})  # an empty snapshot still renders
+
+
+def test_snapshot_control_rows_compare_scan_time_with_now():
+    current = [{"control_key": "A", "risk_weight": 7.0, "severity": "HIGH", "status": "ACTIVE"},
+               {"control_key": "B", "risk_weight": 1.0, "severity": "LOW", "status": "ACTIVE"}]
+    rows = {r["Control"]: r for r in views.snapshot_control_rows(SNAPSHOT, current)}
+    assert (rows["A"]["Weight used"], rows["A"]["Weight now"], rows["A"]["Changed since this scan"]) == ("5", "7", "Yes")
+    assert rows["B"]["Changed since this scan"] == "No"
+    assert rows["C"]["Weight used"] == "not evaluated" and rows["C"]["Weight now"] == "–"
