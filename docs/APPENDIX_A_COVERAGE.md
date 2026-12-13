@@ -153,7 +153,7 @@ A row is covered when its ID appears in a test function's name (`name`) or docst
 | L7 | `tests/integration/test_policies_api.py::test_L7_policy_with_zero_controls` (name) |
 | L8 | `tests/integration/test_seed.py::test_L8_restart_twice_preserves_counts_edits_and_removed_associations` (name) |
 | L9 | `tests/integration/test_errors.py::test_L9_malformed_json_body_returns_validation_error_shape` (name) |
-| L10 | `tests/architecture/test_boundaries.py::test_L10_checker_detects_violations` (name)<br>`tests/architecture/test_boundaries.py::test_L10_dashboard_does_not_import_backend_database_layer` (name) |
+| L10 | `tests/architecture/test_boundaries.py::test_L10_checker_allows_api_client_dependencies` (name)<br>`tests/architecture/test_boundaries.py::test_L10_checker_detects_violations` (name)<br>`tests/architecture/test_boundaries.py::test_L10_dashboard_does_not_import_backend_database_layer` (name)<br>`tests/architecture/test_boundaries.py::test_L10_dashboard_reaches_backend_only_through_api_client` (name) |
 | L11 | `tests/integration/test_seed.py::test_L11_fresh_start_settings` (name) |
 | L12 | `tests/integration/test_settings_api.py::test_L12_settings_change_survives_restart_and_only_affects_new_controls` (name) |
 | L13 | `tests/integration/test_db_isolation.py::test_L13_full_app_lifecycle_uses_temp_db_and_leaves_app_db_unchanged` (name)<br>`tests/integration/test_db_isolation.py::test_L13_module_level_app_points_at_a_temporary_database` (name) |

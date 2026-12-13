@@ -23,9 +23,17 @@ def imported_modules(source: str) -> set[str]:
     return mods
 
 
+def _is_session_module(module: str) -> bool:
+    """Any module path with a component naming a session (sqlalchemy.orm.session, app.db.session, sessionmaker…)."""
+    return any("session" in part.lower() for part in module.split("."))
+
+
 def dashboard_violations(source: str) -> list[str]:
+    """§14.2: the dashboard may not import sqlalchemy, app.models, app.core.database or any backend session module.
+    Conservatively (D105) it may import nothing from the backend package ``app`` at all: HTTP is its only channel."""
     return sorted(m for m in imported_modules(source)
-                  if any(m == f or m.startswith(f + ".") for f in FORBIDDEN_DASHBOARD_IMPORTS))
+                  if any(m == f or m.startswith(f + ".") for f in FORBIDDEN_DASHBOARD_IMPORTS)
+                  or m == "app" or m.startswith("app.") or _is_session_module(m))
 
 
 def execution_violations(source: str) -> list[str]:
@@ -47,7 +55,7 @@ def _py_files(folder: str) -> list[Path]:
 def test_L10_dashboard_does_not_import_backend_database_layer():
     """L10: dashboard source must not import sqlalchemy / app.models / app.core.database / sessions."""
     files = _py_files("dashboard")
-    assert files, "dashboard/ has no Python files"
+    assert {p.name for p in files} >= {"app.py", "api_client.py", "views.py"}, "dashboard/ modules missing"
     problems = {str(p.relative_to(REPO_ROOT)): v for p in files if (v := dashboard_violations(p.read_text()))}
     assert problems == {}
 
@@ -55,6 +63,8 @@ def test_L10_dashboard_does_not_import_backend_database_layer():
 @pytest.mark.parametrize("snippet", [
     "import sqlalchemy", "from sqlalchemy.orm import Session", "from app.models import Scan",
     "import app.core.database", "from app.core import database", "from app.services.scans import x", "import sqlite3",
+    "from app.api.deps import get_db", "import app", "from app import models", "from app.db.session import SessionLocal",
+    "from sqlalchemy.orm.session import Session", "import mybackend.session", "from app.engine.risk import risk_summary",
 ])
 def test_L10_checker_detects_violations(snippet):
     """L10: the checker itself fires on a synthetic violating dashboard module."""
@@ -99,3 +109,23 @@ def test_evaluators_never_consume_raw_parser_output():
 ])
 def test_evaluator_checker_detects_violations(snippet):
     assert evaluator_violations(snippet)
+
+
+@pytest.mark.parametrize("snippet", [
+    "import httpx", "import streamlit as st", "import plotly.graph_objects as go", "from dashboard import views",
+    "from dashboard.api_client import ApiClient", "import json",
+])
+def test_L10_checker_allows_api_client_dependencies(snippet):
+    """L10: the checker does not flag what an HTTP-only client legitimately needs."""
+    assert dashboard_violations(snippet) == []
+
+
+def test_L10_dashboard_reaches_backend_only_through_api_client():
+    """L10: only dashboard/api_client.py may import an HTTP library; the pages go through it."""
+    roots, modules = {"httpx", "requests", "aiohttp", "urllib3", "socket"}, ("urllib.request", "http.client")
+
+    def is_http(m: str) -> bool:
+        return m.split(".")[0] in roots or any(m == h or m.startswith(h + ".") for h in modules)
+
+    users = {p.name for p in _py_files("dashboard") if any(is_http(m) for m in imported_modules(p.read_text()))}
+    assert users == {"api_client.py"}

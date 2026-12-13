@@ -1,0 +1,9 @@
+# GuardRail dashboard: local-only (REQUIREMENTS §15). `make dashboard` passes the same values explicitly.
+[server]
+address = "127.0.0.1"
+port = 8501
+headless = true
+
+[browser]
+gatherUsageStats = false
+serverAddress = "127.0.0.1"

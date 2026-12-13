@@ -14,5 +14,7 @@ SQLAlchemy==2.1.10
 # Dashboard
 streamlit==1.68.0
 httpx==0.29.0
+plotly==7.2.0
+narwhals==2.31.0
 # Tests
 pytest==9.2.0

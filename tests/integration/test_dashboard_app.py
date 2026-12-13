@@ -1,0 +1,290 @@
+"""Dashboard screens end to end (REQUIREMENTS §14.2): Streamlit's AppTest drives dashboard/app.py, which talks to a
+real uvicorn server bound to 127.0.0.1 over HTTP, the dashboard's only channel to the backend.
+"""
+from __future__ import annotations
+
+import json
+import socket
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import uvicorn
+from streamlit.testing.v1 import AppTest
+
+from app.core.errors import ErrorCode
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP_FILE = str(REPO_ROOT / "dashboard" / "app.py")
+FIXTURES = REPO_ROOT / "tests" / "fixtures"
+TIMEOUT = 60
+CODES = {c.value for c in ErrorCode}
+
+
+@pytest.fixture
+def api_url(app, monkeypatch):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 20
+    while not server.started:
+        assert time.time() < deadline, "API server did not start"
+        time.sleep(0.05)
+    url = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("API_BASE_URL", url)
+    yield url
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+def open_page(page: str, **state) -> AppTest:
+    at = AppTest.from_file(APP_FILE, default_timeout=TIMEOUT)
+    for key, value in state.items():
+        at.session_state[key] = value
+    at.session_state["page"] = page
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    return at
+
+
+def scan(client, fixture: str, policy_key: str = "AWS-PRODUCTION", filename: str | None = None) -> int:
+    from tests.helpers import upload
+
+    content = fixture.encode() if filename else (FIXTURES / fixture).read_bytes()
+    r = upload(client, content, policy_key, filename=filename or fixture)
+    assert r.status_code == 201, r.text
+    return r.json()["scan_id"]
+
+
+def everything_shown(at: AppTest) -> str:
+    """All text the page renders: markdown, captions, alerts, metrics, code, json and dataframe cells."""
+    parts: list[str] = []
+    for kind in ("markdown", "caption", "error", "info", "success", "warning", "subheader", "header", "code"):
+        parts += [str(e.value) for e in getattr(at, kind)]
+    parts += [f"{m.label} {m.value}" for m in at.metric]
+    parts += [str(j.value) for j in at.json]
+    parts += [df.value.to_csv() for df in at.dataframe]
+    return "\n".join(parts)
+
+
+def gauges(at: AppTest) -> list[dict]:
+    figs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    return [f for f in figs if f["data"][0]["type"] == "indicator"]
+
+
+# ----------------------------------------------------------------------------- binding and configuration
+
+def test_dashboard_is_bound_to_loopback_and_reads_api_base_url():
+    makefile = (REPO_ROOT / "Makefile").read_text()
+    assert "DASH_HOST   ?= 127.0.0.1" in makefile and "--server.address $(DASH_HOST)" in makefile
+    assert 'address = "127.0.0.1"' in (REPO_ROOT / ".streamlit" / "config.toml").read_text()
+    assert 'os.environ.get("API_BASE_URL"' in (REPO_ROOT / "dashboard" / "api_client.py").read_text()
+
+
+def test_every_screen_renders_and_uses_the_configured_api(api_url):
+    for page in ("Dashboard", "Controls", "Policies", "New Scan", "Results", "History"):
+        at = open_page(page)
+        assert at.header[0].value == page
+        assert api_url in at.sidebar.caption[0].value
+        assert not at.error, (page, [e.value for e in at.error])
+
+
+def test_api_unreachable_is_shown_with_code_and_message(monkeypatch):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        dead = s.getsockname()[1]
+    monkeypatch.setenv("API_BASE_URL", f"http://127.0.0.1:{dead}")
+    at = open_page("Dashboard")
+    assert at.error[0].value.startswith("**API_UNREACHABLE**: The API at http://127.0.0.1:")
+
+
+# ----------------------------------------------------------------------------- Dashboard screen
+
+def test_dashboard_shows_latest_scan_gauge_badge_counts_coverage_and_explanation(api_url, client):
+    scan(client, "secure.tf")
+    latest = scan(client, "insecure.tf")
+    at = open_page("Dashboard")
+    text = everything_shown(at)
+    assert f"Latest scan #{latest}: insecure.tf" in text and "AWS-PRODUCTION" in text
+    (gauge,) = gauges(at)
+    assert gauge["data"][0]["value"] == 100 and gauge["data"][0]["gauge"]["axis"]["range"] == [0, 100]
+    assert "Highest failed severity: CRITICAL" in text
+    assert "Risk score 100" in text
+    assert "Conclusive coverage 10 of 10 applicable controls conclusively assessed" in text
+    assert "Skipped controls (inactive or archived): 0" in text
+    bars = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+    assert any(f["data"][0]["type"] == "bar" and f["data"][0]["x"] == [10, 0, 0, 0] for f in bars)
+    assert "Numerator 64 ÷ denominator 64" in text
+
+
+def test_dashboard_shows_na_when_nothing_is_conclusive(api_url, client):
+    scan(client, 'resource "aws_instance" "x" {\n  ami = "ami-123"\n}\n', "AWS-STORAGE", filename="empty.tf")
+    at = open_page("Dashboard")
+    (gauge,) = gauges(at)
+    assert gauge["data"][0]["mode"] == "gauge"
+    assert [a["text"] for a in gauge["layout"]["annotations"]] == ["N/A"]
+    text = everything_shown(at)
+    assert "Risk score N/A" in text and "No failed controls" in text and "denominator is 0" in text
+    assert "Conclusive coverage N/A" in text  # risk.py: no applicable control → coverage N/A
+
+
+def test_dashboard_without_scans_says_so(api_url):
+    assert "No scans yet" in open_page("Dashboard").info[0].value
+
+
+# ----------------------------------------------------------------------------- Results screen
+
+def test_results_separate_aggregate_and_resource_level_with_reasons(api_url, client):
+    scan_id = scan(client, "ambiguous.tf")
+    at = open_page("Results", scan_id=scan_id)
+    subheaders = [s.value for s in at.subheader]
+    assert subheaders[:2] == ["Control outcomes (aggregate, §9)", "Resource-level results"]
+    aggregate, resources = at.dataframe[0].value, at.dataframe[1].value
+    assert len(aggregate) == 10 and set(aggregate["Control"]) == {
+        "TF-AWS-SG-SSH-OPEN", "TF-AWS-SG-RDP-OPEN", "TF-AWS-IAM-WILDCARD", "TF-GENERIC-SECRET", "TF-AWS-RDS-PUBLIC",
+        "TF-AWS-EBS-ENCRYPT", "TF-AWS-S3-PUBLIC-BLOCK", "TF-AWS-S3-PUBLIC-ACL", "TF-AWS-S3-ENCRYPT-INTENT",
+        "TF-AWS-CLOUDTRAIL"}
+    inconclusive = aggregate[aggregate["Outcome"].str.contains("INCONCLUSIVE")]
+    assert len(inconclusive) == 8
+    assert all("could not be decided statically" in o for o in inconclusive["Outcome"])
+    assert all(r.endswith("See resource-level reasons below.") for r in inconclusive["Reason"])
+    assert len(resources) == 14
+    rule = resources[resources["Resource"] == "aws_security_group_rule.ssh"]
+    assert set(rule["Explanation / reason"]) == {"unsupported rule resource; not analysed"}
+    assert "Findings (0)" in subheaders
+
+
+def test_results_label_not_applicable_with_reason(api_url, client):
+    scan_id = scan(client, 'resource "aws_ebs_volume" "v" {\n  encrypted = true\n}\n', "AWS-STORAGE",
+                   filename="ebs.tf")
+    aggregate = open_page("Results", scan_id=scan_id).dataframe[0].value
+    na = aggregate[aggregate["Control"] == "TF-AWS-S3-PUBLIC-BLOCK"].iloc[0]
+    assert na["Outcome"] == "– NOT APPLICABLE: no in-scope resources"
+    assert na["Reason"] == ("No in-scope resource (aws_s3_bucket, aws_s3_bucket_public_access_block) in the file; "
+                            "excluded from the score.")
+
+
+def test_results_show_findings_with_remediation_and_only_redacted_evidence(api_url, client):
+    scan_id = scan(client, "insecure.tf")
+    at = open_page("Results", scan_id=scan_id)
+    text = everything_shown(at)
+    assert "Findings (14)" in text
+    assert "**Remediation:** Restrict SSH ingress to known administrative CIDRs" in text
+    assert "AKIA****************" in text
+    for secret in ("AKIAIOSFODNN7EXAMPLE", "hunter2-fake-insecure"):
+        assert secret not in text
+    source = (FIXTURES / "insecure.tf").read_text()
+    for line in (ln.strip() for ln in source.splitlines()):
+        if "=" in line and ("password" in line or "AKIA" in line):
+            assert line not in text
+
+
+def test_results_show_skipped_controls_with_reason(api_url, client):
+    from tests.helpers import control_id
+
+    client.post(f"/api/controls/{control_id(client, 'TF-AWS-CLOUDTRAIL')}/archive")
+    scan_id = scan(client, "secure.tf")
+    at = open_page("Results", scan_id=scan_id)
+    skipped = at.dataframe[1].value
+    assert list(skipped["Control"]) == ["TF-AWS-CLOUDTRAIL"] and list(skipped["Reason"]) == ["skipped (archived)"]
+    assert "Skipped controls (inactive or archived): 1" in everything_shown(at)
+
+
+def test_results_for_failed_scan_show_error_code(api_url, client):
+    from tests.helpers import upload
+
+    r = upload(client, b'resource "aws_s3_bucket" "x" {', "AWS-PRODUCTION", filename="broken.tf")
+    at = open_page("Results", scan_id=r.json()["error"]["scan_id"])
+    assert at.error[0].value.startswith("**PARSE_ERROR**:")
+
+
+# ----------------------------------------------------------------------------- New Scan screen
+
+def test_new_scan_uploads_through_the_api_and_shows_the_risk_panel(api_url, client):
+    at = open_page("New Scan")
+    assert all(o.startswith("AWS-") for o in at.selectbox(key="scan-policy").options)
+    at.get("file_uploader")[0].upload("insecure.tf", (FIXTURES / "insecure.tf").read_bytes()).run()
+    at.button(key="scan-run").click().run()
+    assert not at.exception
+    assert at.success[0].value.endswith("completed.")
+    assert gauges(at)[0]["data"][0]["value"] == 100
+    assert len(client.get("/api/scans").json()) == 1
+
+
+def test_new_scan_shows_api_error_code_and_message(api_url, client):
+    at = open_page("New Scan")
+    at.get("file_uploader")[0].upload("empty.tf", b"").run()
+    at.button(key="scan-run").click().run()
+    assert at.error[0].value == "**EMPTY_FILE**: " + client.post(
+        "/api/scans", files={"file": ("e.tf", b"")},
+        data={"policy_id": str(client.get("/api/policies").json()[0]["id"])}).json()["error"]["message"]
+
+
+def test_new_scan_lists_only_active_policies(api_url, client):
+    from tests.helpers import policy_id
+
+    client.put(f"/api/policies/{policy_id(client, 'AWS-BASELINE')}", json={"status": "INACTIVE"})
+    options = open_page("New Scan").selectbox(key="scan-policy").options
+    assert not any(o.startswith("AWS-BASELINE") for o in options) and len(options) == 2
+
+
+# ----------------------------------------------------------------------------- Controls and Policies screens
+
+def test_controls_filter_and_invalid_parameters_show_api_error(api_url):
+    at = open_page("Controls")
+    assert len(at.dataframe[0].value) == 10
+    at.text_input(key="flt-name").set_value("SSH").run()
+    assert list(at.dataframe[0].value["Key"]) == ["TF-AWS-SG-SSH-OPEN"]
+    at.text_area[-1].set_value('{"port": "not-a-port"}')
+    at.get("form_submit_button")[0].click().run()
+    assert at.error, "no error shown"
+    code = at.error[0].value.split("**")[1]
+    assert code in CODES and code == "INVALID_PARAMETERS"
+
+
+def test_controls_local_json_error_is_shown_without_calling_the_api(api_url):
+    at = open_page("Controls")
+    at.text_area[-1].set_value("{not json")
+    at.get("form_submit_button")[0].click().run()
+    assert at.error[0].value.startswith("Parameters are not valid JSON")
+
+
+def test_controls_edit_and_archive_go_through_the_api(api_url, client):
+    at = open_page("Controls")
+    at.text_input(key="flt-name").set_value("CloudTrail").run()
+    at.number_input[0].set_value(3.0)
+    at.get("form_submit_button")[0].click().run()
+    assert at.success[0].value == "Saved TF-AWS-CLOUDTRAIL."
+    at.button(key=[b.key for b in at.button if b.key and b.key.startswith("archive-")][0]).click().run()
+    assert "archived" in at.success[0].value
+    ctl = [c for c in client.get("/api/controls").json() if c["control_key"] == "TF-AWS-CLOUDTRAIL"][0]
+    assert (ctl["risk_weight"], ctl["status"]) == (3.0, "ARCHIVED")
+
+
+def test_policies_create_shows_api_error_for_empty_policy(api_url):
+    at = open_page("Policies")
+    assert len(at.dataframe[0].value) == 3
+    create_form = [f for f in at.get("form_submit_button") if f.label == "Create policy"][0]
+    key_input = [t for t in at.text_input if t.label == "Policy key" and not t.disabled][0]
+    key_input.set_value("NEW-ONE")
+    [t for t in at.text_input if t.label == "Name"][-1].set_value("New one")
+    create_form.click().run()
+    assert at.error[0].value.startswith("**POLICY_EMPTY**:")
+
+
+# ----------------------------------------------------------------------------- History screen
+
+def test_history_lists_scans_and_shows_saved_snapshot(api_url, client):
+    scan(client, "secure.tf")
+    newest = scan(client, "insecure.tf")
+    at = open_page("History")
+    table = at.dataframe[0].value
+    assert list(table["Scan"]) == [newest, newest - 1] and list(table["Risk score"]) == ["100", "0"]
+    snapshot = at.json[0].value
+    snapshot = json.loads(snapshot) if isinstance(snapshot, str) else snapshot
+    assert snapshot["schema_version"] == "1" and snapshot["source"]["filename"] == "insecure.tf"
+    assert "hunter2-fake-insecure" not in everything_shown(at)

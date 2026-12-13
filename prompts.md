@@ -307,3 +307,13 @@ Git: make two commits once the full suite passes —
 "test(golden): add golden-file tests and Appendix A coverage report".
 Show me git log --oneline.
 ```
+
+---
+
+## Prompt 14 — logged at 2026-12-13T20:35:48Z
+
+```text
+Begin Phase 7. Implement the Streamlit dashboard as an API client only, reading API_BASE_URL from the environment and bound to 127.0.0.1. Screens per §14.2: Dashboard, Controls, Policies, New Scan, Results, History. The challenge brief requires a visual Risk Score dashboard: show the risk score as a Plotly gauge (0–100, or "N/A"), with the highest failed severity badge next to it, outcome counts as a chart, conclusive coverage, and the numerator/denominator explanation. Show aggregate control outcomes separately from resource-level results; label INCONCLUSIVE and NOT_APPLICABLE clearly with reasons; show only redacted, allow-listed evidence and remediation. Display API errors using their error code and message. Add the architecture test from §14.2 that fails if dashboard/ imports sqlalchemy, app.models, app.core.database or any session module. Run the full suite and show the actual output.
+
+Git: when the full suite passes, commit with the message "feat(dashboard): add Streamlit dashboard with risk score gauge and API boundary test". Show me git log --oneline.
+```

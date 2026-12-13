@@ -566,6 +566,11 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D102 | `ambiguous.tf` uses a `for`-expression inside `jsonencode` as its unsupported form (Phase 0 sample `je_for_expr`). Under the per-companion-type orphan rule (§8.5), its orphan literal `aws_s3_bucket_public_access_block` makes only TF-AWS-S3-PUBLIC-BLOCK INCONCLUSIVE (B11); TF-AWS-S3-PUBLIC-ACL stays `on_missing` PASS (B16). Its unresolved SSE companion turns ENCRYPT-INTENT's `on_missing` FAIL into INCONCLUSIVE (B8 rule) | §8.5 |
 | D103 | Appendix A coverage is computed statically (`tests/appendix_coverage.py`): rows from the Appendix A section only (115 rows; the §17 P0–P2 table is not Appendix A); a row is covered when its ID is a separate token in a test function name or docstring. `tests/test_appendix_a_coverage.py` fails on any uncovered row, on a stale `docs/APPENDIX_A_COVERAGE.md`, and on any `skip`/`xfail` in the tests. At generation time all 115 rows are covered by name | §16.2 |
 | D104 | A secure-fixture `ingress` open to `0.0.0.0/0` on 443 is deliberate. It shows that "other port open" is PASS (N12), so "secure" means "every seeded control passes", not "no public exposure" | §16.1, N12 |
+| D105 | Dashboard boundary (L10) is stricter than §14.2's minimum. dashboard/ may not import sqlalchemy, sqlite3, app.models, app.core.database, app.services, **any module whose path names a session**, or anything from the backend package `app` at all. Only `dashboard/api_client.py` may import an HTTP library. API-only is then a property of the code, not a convention | §14.2, L10 |
+| D106 | Evidence is re-filtered in the dashboard against an explicit allow-list of every key the evaluators emit (`dashboard/views.py::EVIDENCE_KEYS`; `declarations` items limited to source/kind/attribute/outcome/observed_value). Only scalars are kept, truncated at 128 chars. Unknown keys are dropped, never shown. This is defence in depth on top of backend redaction | §7.2, §15 |
+| D107 | API errors are shown as `**CODE**: message` from the structured `{"error": {...}}` body only. A non-structured body is never echoed: it is reported as `UNEXPECTED_RESPONSE`. A transport failure is reported as `API_UNREACHABLE`. Both are dashboard-side codes, never sent by the API and not part of the §13 catalogue. A malformed parameters JSON is reported locally before any API call | §13, §14.2 |
+| D108 | Risk gauge: Plotly angular indicator, range 0–100, neutral track with no coloured bands. The bar takes the colour of the highest failed severity, and a text badge beside it names that severity (colour never carries meaning alone). When the score is N/A the gauge is empty and reads "N/A" rather than 0. Outcome counts are a horizontal bar per outcome in fixed order FAIL, INCONCLUSIVE, PASS, NOT_APPLICABLE. Bars use status colours (critical, warning, good, neutral) and carry their name and count | §10, §14.2 |
+| D109 | The dashboard binds to 127.0.0.1 through both `make dashboard` and `.streamlit/config.toml`. It reads `API_BASE_URL` (default http://127.0.0.1:8000). Dashboard tests drive `dashboard/app.py` with Streamlit AppTest against a real uvicorn server on 127.0.0.1 | §14.2, §15 |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -799,3 +804,23 @@ Fixture secrets are only `AKIAIOSFODNN7EXAMPLE` and `hunter2-fake-insecure`; a t
 **Sensitivity checks** (both reverted):
 - Making unsupported rule resources PASS failed the ambiguous golden cases.
 - Renaming N21's only test failed the coverage tests.
+
+## 26. Phase 7 record — Streamlit dashboard
+
+**Modules:**
+- `dashboard/api_client.py`: the only HTTP path.
+- `dashboard/views.py`: pure helpers for the allow-list, gauge, chart, tables and score explanation.
+- `dashboard/app.py`: six screens (Dashboard, Controls, Policies, New Scan, Results, History).
+
+**New pinned dependencies:** plotly 7.2.0 and narwhals 2.31.0.
+
+**Tests:**
+- `tests/unit/test_dashboard_views.py`
+- `tests/integration/test_dashboard_app.py`: AppTest against a live API on 127.0.0.1.
+- Extended L10 checks in `tests/architecture/test_boundaries.py`.
+
+**Sensitivity checks (reverted):**
+- Disabling the evidence allow-list failed 2 tests.
+- Adding `from sqlalchemy.orm import Session` to `dashboard/app.py` failed L10.
+
+**Live check:** uvicorn and streamlit both listened only on 127.0.0.1, and both health endpoints answered.
