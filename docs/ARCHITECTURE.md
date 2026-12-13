@@ -561,6 +561,11 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D97 | Findings: `title` = control name, `description` = control description, `severity`, `weight_used` = the control's `risk_weight` at scan time, `remediation`, `status = OPEN`; one per FAIL result, never collapsed. An evaluator exception or an invariant violation → 500 `INTERNAL_ERROR` with nothing persisted (D6) | §9, §13.2 |
 | D98 | Leak tests check every stripped source line of 12+ characters, excluding lines that appear verbatim in seeded control/policy metadata (e.g. remediation "Set encrypted = true"). Each test pins its exact excluded set (`tests/helpers.py::leak_check_lines`) so the check cannot silently weaken | §15 |
 | D99 | `GET /api/scans/{id}` returns `aggregates` recomputed from the stored rows and the snapshot's evaluated controls (falls back to the rows' control keys when a scan has no snapshot) next to the stored `summary`; a test asserts they are equal | §13.2 "computed deterministically from the stored results" |
+| D100 | Golden fixtures are scanned through `POST /api/scans` with the fixture's own file name (so secret addresses read `insecure.tf:<line>`). They are compared **exactly** under all three seeded policies: the full (control, resource, outcome) set with no extras, aggregates, findings, numerator/denominator, score, display, highest failed severity and coverage. The AWS-BASELINE/AWS-STORAGE expectations are the AWS-PRODUCTION results filtered to the policy's controls (§11 data), with scores derived by hand | §16.1, §16.2 |
+| D101 | `expected_results.json` was written by hand before the golden tests first ran. Each result cites the Appendix A row or section that fixes it (`rule`), and a self-consistency test re-derives every aggregate from the listed results by §9 and checks findings = FAIL results | Prompt 13 "derive, not run" |
+| D102 | `ambiguous.tf` uses a `for`-expression inside `jsonencode` as its unsupported form (Phase 0 sample `je_for_expr`). Under the per-companion-type orphan rule (§8.5), its orphan literal `aws_s3_bucket_public_access_block` makes only TF-AWS-S3-PUBLIC-BLOCK INCONCLUSIVE (B11); TF-AWS-S3-PUBLIC-ACL stays `on_missing` PASS (B16). Its unresolved SSE companion turns ENCRYPT-INTENT's `on_missing` FAIL into INCONCLUSIVE (B8 rule) | §8.5 |
+| D103 | Appendix A coverage is computed statically (`tests/appendix_coverage.py`): rows from the Appendix A section only (115 rows; the §17 P0–P2 table is not Appendix A); a row is covered when its ID is a separate token in a test function name or docstring. `tests/test_appendix_a_coverage.py` fails on any uncovered row, on a stale `docs/APPENDIX_A_COVERAGE.md`, and on any `skip`/`xfail` in the tests. At generation time all 115 rows are covered by name | §16.2 |
+| D104 | A secure-fixture `ingress` open to `0.0.0.0/0` on 443 is deliberate. It shows that "other port open" is PASS (N12), so "secure" means "every seeded control passes", not "no public exposure" | §16.1, N12 |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -776,3 +781,21 @@ Persistence reuses `persist_completed_scan` / `persist_failed_scan` and the Phas
 **Mutation checks** (both reverted):
 - Scoring per failing resource failed R2 and the multi-control test.
 - Removing the middleware failed 3 tests (U8, chunked, lying `Content-Length`). The handler re-check still produced `FILE_TOO_LARGE`, but only after the multipart parser had run.
+
+## 25. Phase 6 record — fixtures, golden tests, coverage
+
+**Fixtures** (`tests/fixtures/`):
+- `secure.tf`: 10/10 controls PASS.
+- `insecure.tf`: 10/10 controls FAIL at least once; 14 findings.
+- `ambiguous.tf`: 8 INCONCLUSIVE controls, 2 PASS, no FAIL.
+- `expected_results.json`: derived by hand (D101).
+
+Fixture secrets are only `AKIAIOSFODNN7EXAMPLE` and `hunter2-fake-insecure`; a test enforces this.
+
+**Golden tests** (`tests/integration/test_golden.py`): 9 fixture×policy cases plus §16.1 contract and consistency tests. They matched the hand-derived file on the first run. The only correction was a regex in a construct-presence test, which did not account for braces inside a JSON string.
+
+**Coverage:** `docs/APPENDIX_A_COVERAGE.md` lists all 115 rows; 0 uncovered.
+
+**Sensitivity checks** (both reverted):
+- Making unsupported rule resources PASS failed the ambiguous golden cases.
+- Renaming N21's only test failed the coverage tests.
