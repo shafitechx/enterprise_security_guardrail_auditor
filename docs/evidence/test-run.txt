@@ -1,0 +1,66 @@
+.venv/bin/python -m pytest
+============================= test session starts ==============================
+platform darwin -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/shafi/Projects/enterprise_security_guardrail_auditor
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 1097 items
+
+tests/architecture/test_boundaries.py .................................. [  3%]
+.                                                                        [  3%]
+tests/integration/test_controls_api.py ................................. [  6%]
+......                                                                   [  6%]
+tests/integration/test_dashboard_app.py ................................ [  9%]
+.........................                                                [ 11%]
+tests/integration/test_database.py ......                                [ 12%]
+tests/integration/test_db_isolation.py ..                                [ 12%]
+tests/integration/test_error_catalogue.py .................              [ 14%]
+tests/integration/test_errors.py .......                                 [ 14%]
+tests/integration/test_golden.py ........................                [ 17%]
+tests/integration/test_health.py ..                                      [ 17%]
+tests/integration/test_history.py .....                                  [ 17%]
+tests/integration/test_leakage.py .........                              [ 18%]
+tests/integration/test_policies_api.py ..................                [ 20%]
+tests/integration/test_scan_atomicity.py ........                        [ 20%]
+tests/integration/test_scan_persistence.py ............                  [ 21%]
+tests/integration/test_scan_pipeline.py ..................               [ 23%]
+tests/integration/test_scans_api.py .................................... [ 26%]
+...........                                                              [ 27%]
+tests/integration/test_security_hardening.py .........................   [ 30%]
+tests/integration/test_seed.py ........                                  [ 30%]
+tests/integration/test_settings_api.py ..........                        [ 31%]
+tests/test_appendix_a_coverage.py ....                                   [ 32%]
+tests/unit/evaluators/test_attribute_match.py .......................... [ 34%]
+.....................................                                    [ 37%]
+tests/unit/evaluators/test_iam_wildcard.py ............................. [ 40%]
+.........................................                                [ 44%]
+tests/unit/evaluators/test_network_exposure.py ......................... [ 46%]
+.............................................................            [ 52%]
+tests/unit/evaluators/test_related_resource.py ......................... [ 54%]
+....................................................                     [ 59%]
+tests/unit/evaluators/test_secret_pattern.py ........................... [ 61%]
+.........................................                                [ 65%]
+tests/unit/test_aggregation.py ...........                               [ 66%]
+tests/unit/test_config.py ................                               [ 67%]
+tests/unit/test_dashboard_ui.py ........................................ [ 71%]
+....................                                                     [ 73%]
+tests/unit/test_dashboard_views.py ..................................... [ 76%]
+........................................................................ [ 83%]
+...                                                                      [ 83%]
+tests/unit/test_evaluator_params.py .................................... [ 86%]
+.......                                                                  [ 87%]
+tests/unit/test_logging_policy.py .......                                [ 88%]
+tests/unit/test_normalizer.py .......................................... [ 91%]
+...........................                                              [ 94%]
+tests/unit/test_parser_contract.py .............................         [ 96%]
+tests/unit/test_redaction.py ............                                [ 98%]
+tests/unit/test_risk.py .....................                            [100%]
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /Users/shafi/Projects/enterprise_security_guardrail_auditor/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 1097 passed, 1 warning in 69.87s (0:01:09) ==================

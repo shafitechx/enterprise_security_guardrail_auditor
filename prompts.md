@@ -596,3 +596,13 @@ yes commit it and continue with Step 7
 ```text
 yes commit it
 ```
+
+---
+
+## Prompt 26 — logged at 2026-12-13T23:37:53Z
+
+```text
+Start the API and dashboard with the documented Makefile commands and run the demo walkthrough in §20 against the real running system, using the API (curl or a script) where possible. Record the exact commands, timestamps, HTTP status codes, scores and outcome counts for insecure.tf, ambiguous.tf and secure.tf, and the snapshot-integrity check after editing a weight. Save the evidence as docs/evidence/demo-run.md. Run the full test suite again and save its actual output as docs/evidence/test-run.txt; report the exact command, exit code, test count and failures. Tell me which dashboard screenshots I should capture and where to save them under docs/screenshots/. Do not fabricate any output.
+
+Git: only after the demo has been completed and the fresh full test suite passes, commit the evidence files with the message "docs(evidence): add end-to-end demo run and test evidence". Then wait for my screenshots.
+```
