@@ -1,0 +1,87 @@
+{
+  "input": "04_resource_reference.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_s3_bucket\"": {
+          "\"x\"": {
+            "bucket": "\"my-literal-bucket\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_s3_bucket_public_access_block\"": {
+          "\"x\"": {
+            "bucket": "${aws_s3_bucket.x.id}",
+            "block_public_acls": true,
+            "ignore_public_acls": true,
+            "block_public_policy": true,
+            "restrict_public_buckets": true,
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_s3_bucket_acl\"": {
+          "\"x\"": {
+            "bucket": "${aws_s3_bucket.x.bucket}",
+            "acl": "\"private\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_s3_bucket_acl\"": {
+          "\"literal\"": {
+            "bucket": "\"my-literal-bucket\"",
+            "acl": "\"public-read\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_s3_bucket\"": {
+          "\"x\"": {
+            "bucket": "\"my-literal-bucket\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_s3_bucket_public_access_block\"": {
+          "\"x\"": {
+            "bucket": "${aws_s3_bucket.x.id}",
+            "block_public_acls": true,
+            "ignore_public_acls": true,
+            "block_public_policy": true,
+            "restrict_public_buckets": true,
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_s3_bucket_acl\"": {
+          "\"x\"": {
+            "bucket": "${aws_s3_bucket.x.bucket}",
+            "acl": "\"private\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_s3_bucket_acl\"": {
+          "\"literal\"": {
+            "bucket": "\"my-literal-bucket\"",
+            "acl": "\"public-read\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  }
+}

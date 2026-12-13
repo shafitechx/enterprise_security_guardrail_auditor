@@ -1,0 +1,29 @@
+{
+  "input": "13_syntax_error.tf",
+  "default": {
+    "__exception_type__": "lark.exceptions.UnexpectedToken",
+    "__exception_str__": "Unexpected token Token('STRING_CHARS', '= true\\n\\n') at line 3, column 25.\nExpected one of: \n\t* NULL\n\t* TRUE\n\t* LPAR\n\t* HEREDOC_TEMPLATE\n\t* FLOAT_LITERAL\n\t* FALSE\n\t* HEREDOC_TEMPLATE_TRIM\n\t* MINUS\n\t* NAME\n\t* TEMPLATE_STRING\n\t* LSQB\n\t* NOT\n\t* DBLQUOTE\n\t* LBRACE\n\t* INT_LITERAL\nPrevious tokens: [Token('EQ', ' =')]\n",
+    "__mro__": [
+      "UnexpectedToken",
+      "ParseError",
+      "UnexpectedInput",
+      "LarkError",
+      "Exception",
+      "BaseException",
+      "object"
+    ]
+  },
+  "with_meta": {
+    "__exception_type__": "lark.exceptions.UnexpectedToken",
+    "__exception_str__": "Unexpected token Token('STRING_CHARS', '= true\\n\\n') at line 3, column 25.\nExpected one of: \n\t* NULL\n\t* TRUE\n\t* LPAR\n\t* HEREDOC_TEMPLATE\n\t* FLOAT_LITERAL\n\t* FALSE\n\t* HEREDOC_TEMPLATE_TRIM\n\t* MINUS\n\t* NAME\n\t* TEMPLATE_STRING\n\t* LSQB\n\t* NOT\n\t* DBLQUOTE\n\t* LBRACE\n\t* INT_LITERAL\nPrevious tokens: [Token('EQ', ' =')]\n",
+    "__mro__": [
+      "UnexpectedToken",
+      "ParseError",
+      "UnexpectedInput",
+      "LarkError",
+      "Exception",
+      "BaseException",
+      "object"
+    ]
+  }
+}

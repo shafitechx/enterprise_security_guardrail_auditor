@@ -1,0 +1,144 @@
+{
+  "B_lines::10_meta.tf": [
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_ebs_volume",
+        "first"
+      ],
+      "line": 3,
+      "end_line": 5
+    },
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_ebs_volume",
+        "second"
+      ],
+      "line": 7,
+      "end_line": 11
+    }
+  ],
+  "B_lines::01_nested_ingress.tf": [
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_security_group",
+        "web"
+      ],
+      "line": 1,
+      "end_line": 22
+    },
+    {
+      "keyword": "ingress",
+      "labels": [],
+      "line": 3,
+      "end_line": 8
+    },
+    {
+      "keyword": "ingress",
+      "labels": [],
+      "line": 9,
+      "end_line": 15
+    },
+    {
+      "keyword": "egress",
+      "labels": [],
+      "line": 16,
+      "end_line": 21
+    }
+  ],
+  "B_lines::04_resource_reference.tf": [
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_s3_bucket",
+        "x"
+      ],
+      "line": 1,
+      "end_line": 3
+    },
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_s3_bucket_public_access_block",
+        "x"
+      ],
+      "line": 4,
+      "end_line": 10
+    },
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_s3_bucket_acl",
+        "x"
+      ],
+      "line": 11,
+      "end_line": 14
+    },
+    {
+      "keyword": "resource",
+      "labels": [
+        "aws_s3_bucket_acl",
+        "literal"
+      ],
+      "line": 15,
+      "end_line": 18
+    }
+  ],
+  "C_heredoc_preserve_false": {
+    "resource": [
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_plain\"": {
+            "policy": "\"{\\n  \\\"Version\\\": \\\"2012-10-17\\\",\\n  \\\"Statement\\\": [\\n    {\\\"Effect\\\": \\\"Allow\\\", \\\"Action\\\": \\\"*\\\", \\\"Resource\\\": \\\"*\\\"}\\n  ]\\n}\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_indented\"": {
+            "policy": "\"{\\n  \\\"Version\\\": \\\"2012-10-17\\\",\\n  \\\"Statement\\\": [{\\\"Effect\\\": \\\"Deny\\\", \\\"Action\\\": \\\"*\\\", \\\"Resource\\\": \\\"*\\\"}]\\n}\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_interp\"": {
+            "policy": "\"{\\n  \\\"Version\\\": \\\"2012-10-17\\\",\\n  \\\"Statement\\\": [{\\\"Effect\\\": \\\"Allow\\\", \\\"Action\\\": \\\"s3:*\\\", \\\"Resource\\\": \\\"arn:aws:s3:::${var.bucket}/*\\\"}]\\n}\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "D_json_string": {
+    "raw": "\"{\\\"Version\\\":\\\"2012-10-17\\\",\\\"Statement\\\":[{\\\"Effect\\\":\\\"Allow\\\",\\\"Action\\\":\\\"*\\\",\\\"Resource\\\":\\\"*\\\"}]}\"",
+    "unescaped": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}",
+    "json_loads": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": "*",
+          "Resource": "*"
+        }
+      ]
+    }
+  },
+  "D_escape_examples": {
+    "a\\\"b": "a\"b",
+    "line\\nbreak": "line\nbreak",
+    "$${not_interp}": "$${not_interp}",
+    "%%{not_directive}": "%%{not_directive}",
+    "\\u0041": "A"
+  },
+  "E_exception": {
+    "type": "UnexpectedToken",
+    "line": 3,
+    "column": 25,
+    "str_contains_source_fragment": true
+  }
+}

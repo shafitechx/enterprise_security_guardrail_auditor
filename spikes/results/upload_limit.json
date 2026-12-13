@@ -1,0 +1,187 @@
+{
+  "versions": {
+    "fastapi": "0.168.0",
+    "starlette": "1.10.0",
+    "python-multipart": "0.0.34",
+    "uvicorn": "0.56.0",
+    "httpx": "0.29.0"
+  },
+  "limit": 1048576,
+  "allowance": 16384,
+  "scenarios": {
+    "1_no_middleware_oversized": {
+      "file_size": 1048577,
+      "mode": "content-length",
+      "client": {
+        "status": 200,
+        "body": "{\"size\":1048577,\"policy_id\":1}"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": true,
+        "handler_file_size": 1048577,
+        "max_part_size": null,
+        "bytes_passed_to_app": 0,
+        "middleware_rejected": false
+      }
+    },
+    "2_v1_streamcount_oversized_content_length": {
+      "file_size": 1048577,
+      "mode": "content-length",
+      "client": {
+        "status": 200,
+        "body": "{\"size\":1048577,\"policy_id\":1}"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": true,
+        "handler_file_size": 1048577,
+        "max_part_size": null,
+        "bytes_passed_to_app": 1048839,
+        "middleware_rejected": false
+      }
+    },
+    "3_v1_streamcount_oversized_chunked": {
+      "file_size": 1048577,
+      "mode": "chunked",
+      "client": {
+        "status": 200,
+        "body": "{\"size\":1048577,\"policy_id\":1}"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": true,
+        "handler_file_size": 1048577,
+        "max_part_size": null,
+        "bytes_passed_to_app": 1048839,
+        "middleware_rejected": false
+      }
+    },
+    "4_v1_streamcount_small_file": {
+      "file_size": 1024,
+      "mode": "content-length",
+      "client": {
+        "status": 200,
+        "body": "{\"size\":1024,\"policy_id\":1}"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": true,
+        "handler_file_size": 1024,
+        "max_part_size": null,
+        "bytes_passed_to_app": 1286,
+        "middleware_rejected": false
+      }
+    },
+    "5_v1_lying_content_length": {
+      "file_size": 1048577,
+      "mode": "lying-content-length",
+      "client": {
+        "client_error": "BrokenPipeError"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": false,
+        "handler_file_size": null,
+        "max_part_size": null,
+        "bytes_passed_to_app": 100,
+        "middleware_rejected": false
+      }
+    },
+    "6_v2_buffered_oversized_LIMIT+1_content_length": {
+      "file_size": 1048577,
+      "mode": "content-length",
+      "client": {
+        "status": 422,
+        "body": "{\"error\": {\"code\": \"FILE_TOO_LARGE\", \"message\": \"Upload exceeds limit\"}}"
+      },
+      "server": {
+        "parser_started": false,
+        "handler_ran": false,
+        "handler_file_size": null,
+        "max_part_size": null,
+        "bytes_passed_to_app": 0,
+        "middleware_rejected": "part-size"
+      }
+    },
+    "7_v2_buffered_oversized_LIMIT+1_chunked": {
+      "file_size": 1048577,
+      "mode": "chunked",
+      "client": {
+        "status": 422,
+        "body": "{\"error\": {\"code\": \"FILE_TOO_LARGE\", \"message\": \"Upload exceeds limit\"}}"
+      },
+      "server": {
+        "parser_started": false,
+        "handler_ran": false,
+        "handler_file_size": null,
+        "max_part_size": null,
+        "bytes_passed_to_app": 0,
+        "middleware_rejected": "part-size"
+      }
+    },
+    "8_v2_buffered_exactly_LIMIT_chunked": {
+      "file_size": 1048576,
+      "mode": "chunked",
+      "client": {
+        "status": 200,
+        "body": "{\"size\":1048576,\"policy_id\":1}"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": true,
+        "handler_file_size": 1048576,
+        "max_part_size": 1048576,
+        "bytes_passed_to_app": 1048838,
+        "middleware_rejected": false
+      }
+    },
+    "9_v2_buffered_small_file": {
+      "file_size": 1024,
+      "mode": "content-length",
+      "client": {
+        "status": 200,
+        "body": "{\"size\":1024,\"policy_id\":1}"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": true,
+        "handler_file_size": 1024,
+        "max_part_size": 1024,
+        "bytes_passed_to_app": 1286,
+        "middleware_rejected": false
+      }
+    },
+    "10_v2_buffered_5MiB_chunked": {
+      "file_size": 5242880,
+      "mode": "chunked",
+      "client": {
+        "status": 422,
+        "body": "{\"error\": {\"code\": \"FILE_TOO_LARGE\", \"message\": \"Upload exceeds limit\"}}"
+      },
+      "server": {
+        "parser_started": false,
+        "handler_ran": false,
+        "handler_file_size": null,
+        "max_part_size": null,
+        "bytes_passed_to_app": 0,
+        "middleware_rejected": "body-total"
+      }
+    },
+    "11_v2_lying_content_length": {
+      "file_size": 1048577,
+      "mode": "lying-content-length",
+      "client": {
+        "client_error": "BrokenPipeError"
+      },
+      "server": {
+        "parser_started": true,
+        "handler_ran": false,
+        "handler_file_size": null,
+        "max_part_size": 1,
+        "bytes_passed_to_app": 100,
+        "middleware_rejected": false
+      }
+    }
+  }
+}

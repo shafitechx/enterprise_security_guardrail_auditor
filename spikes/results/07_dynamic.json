@@ -1,0 +1,61 @@
+{
+  "input": "07_dynamic.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_security_group\"": {
+          "\"dyn\"": {
+            "name": "\"dyn\"",
+            "dynamic": [
+              {
+                "\"ingress\"": {
+                  "for_each": "${var.rules}",
+                  "content": [
+                    {
+                      "from_port": "${ingress.value.port}",
+                      "to_port": "${ingress.value.port}",
+                      "protocol": "\"tcp\"",
+                      "cidr_blocks": "${ingress.value.cidrs}",
+                      "__is_block__": true
+                    }
+                  ],
+                  "__is_block__": true
+                }
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_security_group\"": {
+          "\"dyn\"": {
+            "name": "\"dyn\"",
+            "dynamic": [
+              {
+                "\"ingress\"": {
+                  "for_each": "${var.rules}",
+                  "content": [
+                    {
+                      "from_port": "${ingress.value.port}",
+                      "to_port": "${ingress.value.port}",
+                      "protocol": "\"tcp\"",
+                      "cidr_blocks": "${ingress.value.cidrs}",
+                      "__is_block__": true
+                    }
+                  ],
+                  "__is_block__": true
+                }
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  }
+}

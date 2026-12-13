@@ -1,0 +1,29 @@
+{
+  "input": "15_comments_only.tf",
+  "default": {
+    "__comments__": [
+      {
+        "value": "just a comment"
+      },
+      {
+        "value": "another comment"
+      },
+      {
+        "value": "/* block comment */"
+      }
+    ]
+  },
+  "with_meta": {
+    "__comments__": [
+      {
+        "value": "just a comment"
+      },
+      {
+        "value": "another comment"
+      },
+      {
+        "value": "/* block comment */"
+      }
+    ]
+  }
+}

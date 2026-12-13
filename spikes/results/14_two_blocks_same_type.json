@@ -1,0 +1,59 @@
+{
+  "input": "14_two_blocks_same_type.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_iam_role\"": {
+          "\"r\"": {
+            "name": "\"r\"",
+            "assume_role_policy": "\"{}\"",
+            "inline_policy": [
+              {
+                "name": "\"p1\"",
+                "policy": "\"{}\"",
+                "__is_block__": true
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_role\"": {
+          "\"no_inline\"": {
+            "name": "\"no_inline\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_iam_role\"": {
+          "\"r\"": {
+            "name": "\"r\"",
+            "assume_role_policy": "\"{}\"",
+            "inline_policy": [
+              {
+                "name": "\"p1\"",
+                "policy": "\"{}\"",
+                "__is_block__": true
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_role\"": {
+          "\"no_inline\"": {
+            "name": "\"no_inline\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  }
+}

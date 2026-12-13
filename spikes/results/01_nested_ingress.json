@@ -1,0 +1,95 @@
+{
+  "input": "01_nested_ingress.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_security_group\"": {
+          "\"web\"": {
+            "name": "\"web\"",
+            "ingress": [
+              {
+                "from_port": 22,
+                "to_port": 22,
+                "protocol": "\"tcp\"",
+                "cidr_blocks": [
+                  "\"0.0.0.0/0\""
+                ],
+                "__is_block__": true
+              },
+              {
+                "from_port": 443,
+                "to_port": 443,
+                "protocol": "\"TCP\"",
+                "ipv6_cidr_blocks": [
+                  "\"::/0\""
+                ],
+                "security_groups": [
+                  "${aws_security_group.lb.id}"
+                ],
+                "__is_block__": true
+              }
+            ],
+            "egress": [
+              {
+                "from_port": 0,
+                "to_port": 0,
+                "protocol": "\"-1\"",
+                "cidr_blocks": [
+                  "\"0.0.0.0/0\""
+                ],
+                "__is_block__": true
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_security_group\"": {
+          "\"web\"": {
+            "name": "\"web\"",
+            "ingress": [
+              {
+                "from_port": 22,
+                "to_port": 22,
+                "protocol": "\"tcp\"",
+                "cidr_blocks": [
+                  "\"0.0.0.0/0\""
+                ],
+                "__is_block__": true
+              },
+              {
+                "from_port": 443,
+                "to_port": 443,
+                "protocol": "\"TCP\"",
+                "ipv6_cidr_blocks": [
+                  "\"::/0\""
+                ],
+                "security_groups": [
+                  "${aws_security_group.lb.id}"
+                ],
+                "__is_block__": true
+              }
+            ],
+            "egress": [
+              {
+                "from_port": 0,
+                "to_port": 0,
+                "protocol": "\"-1\"",
+                "cidr_blocks": [
+                  "\"0.0.0.0/0\""
+                ],
+                "__is_block__": true
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  }
+}

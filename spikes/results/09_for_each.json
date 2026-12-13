@@ -1,0 +1,67 @@
+{
+  "input": "09_for_each.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_db_instance\"": {
+          "\"fe_set\"": {
+            "for_each": "${toset([\"a\", \"b\"])}",
+            "publicly_accessible": true,
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_db_instance\"": {
+          "\"fe_var\"": {
+            "for_each": "${var.dbs}",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_db_instance\"": {
+          "\"fe_map\"": {
+            "for_each": {
+              "a": 1,
+              "b": 2
+            },
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_db_instance\"": {
+          "\"fe_set\"": {
+            "for_each": "${toset([\"a\", \"b\"])}",
+            "publicly_accessible": true,
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_db_instance\"": {
+          "\"fe_var\"": {
+            "for_each": "${var.dbs}",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_db_instance\"": {
+          "\"fe_map\"": {
+            "for_each": {
+              "a": 1,
+              "b": 2
+            },
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  }
+}

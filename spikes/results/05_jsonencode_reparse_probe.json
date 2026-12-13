@@ -1,0 +1,107 @@
+{
+  "\"aws_iam_policy\".\"je_object\"": {
+    "python_type": "str",
+    "value": "${jsonencode({Version = \"2012-10-17\", Statement = [{Effect = \"Allow\", Action = \"*\", Resource = \"*\"}]})}",
+    "reparse_tmp": {
+      "tmp": {
+        "Version": "\"2012-10-17\"",
+        "Statement": [
+          {
+            "Effect": "\"Allow\"",
+            "Action": "\"*\"",
+            "Resource": "\"*\""
+          }
+        ]
+      }
+    }
+  },
+  "\"aws_iam_policy\".\"je_list_action\"": {
+    "python_type": "str",
+    "value": "${jsonencode({Version = \"2012-10-17\", Statement = [{Effect = \"Allow\", Action = [\"s3:GetObject\", \"*\"], Resource = [\"*\"]}]})}",
+    "reparse_tmp": {
+      "tmp": {
+        "Version": "\"2012-10-17\"",
+        "Statement": [
+          {
+            "Effect": "\"Allow\"",
+            "Action": [
+              "\"s3:GetObject\"",
+              "\"*\""
+            ],
+            "Resource": [
+              "\"*\""
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "\"aws_iam_policy\".\"je_single_statement\"": {
+    "python_type": "str",
+    "value": "${jsonencode({Version = \"2012-10-17\", Statement = {Effect = \"Allow\", Action = \"*\", Resource = \"*\"}})}",
+    "reparse_tmp": {
+      "tmp": {
+        "Version": "\"2012-10-17\"",
+        "Statement": {
+          "Effect": "\"Allow\"",
+          "Action": "\"*\"",
+          "Resource": "\"*\""
+        }
+      }
+    }
+  },
+  "\"aws_iam_policy\".\"je_with_var\"": {
+    "python_type": "str",
+    "value": "${jsonencode({Version = \"2012-10-17\", Statement = [{Effect = \"Allow\", Action = \"*\", Resource = var.arn}]})}",
+    "reparse_tmp": {
+      "tmp": {
+        "Version": "\"2012-10-17\"",
+        "Statement": [
+          {
+            "Effect": "\"Allow\"",
+            "Action": "\"*\"",
+            "Resource": "${var.arn}"
+          }
+        ]
+      }
+    }
+  },
+  "\"aws_iam_policy\".\"je_quoted_keys\"": {
+    "python_type": "str",
+    "value": "${jsonencode({\"Version\" = \"2012-10-17\", \"Statement\" = [{\"Effect\" = \"Allow\", \"Action\" = \"*\", \"Resource\" = \"*\"}]})}",
+    "reparse_tmp": {
+      "tmp": {
+        "\"Version\"": "\"2012-10-17\"",
+        "\"Statement\"": [
+          {
+            "\"Effect\"": "\"Allow\"",
+            "\"Action\"": "\"*\"",
+            "\"Resource\"": "\"*\""
+          }
+        ]
+      }
+    }
+  },
+  "\"aws_iam_policy\".\"je_for_expr\"": {
+    "python_type": "str",
+    "value": "${jsonencode({Version = \"2012-10-17\", Statement = [for a in var.actions : {Effect = \"Allow\", Action = a, Resource = \"*\"}]})}",
+    "reparse_tmp": {
+      "tmp": {
+        "Version": "\"2012-10-17\"",
+        "Statement": "${[for a in var.actions : {Effect = \"Allow\", Action = a, Resource = \"*\"}]}"
+      }
+    }
+  },
+  "\"aws_iam_policy\".\"json_string\"": {
+    "python_type": "str",
+    "value": "\"{\\\"Version\\\":\\\"2012-10-17\\\",\\\"Statement\\\":[{\\\"Effect\\\":\\\"Allow\\\",\\\"Action\\\":\\\"*\\\",\\\"Resource\\\":\\\"*\\\"}]}\""
+  },
+  "\"aws_iam_policy\".\"data_doc\"": {
+    "python_type": "str",
+    "value": "${data.aws_iam_policy_document.x.json}"
+  },
+  "\"aws_iam_policy\".\"file_fn\"": {
+    "python_type": "str",
+    "value": "${file(\"policy.json\")}"
+  }
+}

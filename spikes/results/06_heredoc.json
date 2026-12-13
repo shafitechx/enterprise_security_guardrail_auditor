@@ -1,0 +1,59 @@
+{
+  "input": "06_heredoc.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_plain\"": {
+            "policy": "\"<<EOT\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}\n  ]\n}\nEOT\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_indented\"": {
+            "policy": "\"<<-EOT\n    {\n      \"Version\": \"2012-10-17\",\n      \"Statement\": [{\"Effect\": \"Deny\", \"Action\": \"*\", \"Resource\": \"*\"}]\n    }\n  EOT\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_interp\"": {
+            "policy": "\"<<EOT\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:*\", \"Resource\": \"arn:aws:s3:::${var.bucket}/*\"}]\n}\nEOT\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_plain\"": {
+            "policy": "\"<<EOT\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}\n  ]\n}\nEOT\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_indented\"": {
+            "policy": "\"<<-EOT\n    {\n      \"Version\": \"2012-10-17\",\n      \"Statement\": [{\"Effect\": \"Deny\", \"Action\": \"*\", \"Resource\": \"*\"}]\n    }\n  EOT\"",
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_iam_policy\"": {
+          "\"heredoc_interp\"": {
+            "policy": "\"<<EOT\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:*\", \"Resource\": \"arn:aws:s3:::${var.bucket}/*\"}]\n}\nEOT\"",
+            "__is_block__": true
+          }
+        }
+      }
+    ]
+  }
+}

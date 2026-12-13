@@ -39,3 +39,23 @@ List any contradiction or missing detail with its section number and a proposed 
 
 Git: commit docs/REQUIREMENTS.md, prompts.md and CLAUDE.md with the message "docs: add requirements baseline, audit log and agent rules". Show me git log --oneline.
 ```
+
+---
+
+## Prompt 3 — logged at 2026-12-13T18:28:28Z
+
+```text
+Using docs/REQUIREMENTS.md as the source of truth, produce the following. You may write and run throwaway spike scripts under spikes/ for the Phase 0 investigation only; do not create application code, database models or dashboard code.
+
+1. Phase 0 parser spike (timebox 30 minutes): pin python-hcl2 to an exact version and run all 11 spike items in §7.2: nested ingress block, list attribute, var reference, resource reference, jsonencode IAM policy, heredoc policy, dynamic block, conditional count, for_each, line/metadata support including with_meta, and multipart upload buffering with the size-limit approach in §12. Record the actual outputs, versions and observed limitations.
+2. docs/ARCHITECTURE.md: component boundaries, data flow, normalised Resource model and Unresolved marker, evaluator registry and parameter schemas, related_resource anchor/companion algorithm, API contracts and error handlers, persistence model with the unique Finding constraint, bidirectional pre-commit invariant and atomic scan write, snapshot structure, threat boundaries and the dashboard/API boundary.
+3. A dependency-ordered implementation plan following §17 phases, with tasks, outputs, tests and time estimates.
+4. A risk register covering parser uncertainty, HCL normalisation, jsonencode support, S3 anchor/companion matching, evidence and secret leakage, upload size enforcement, and schedule risk.
+5. A traceability table mapping every Appendix A row ID to the component that decides it and the planned test file.
+6. Unresolved questions and explicit assumptions.
+
+Git: make two commits —
+"chore(spike): add python-hcl2 parser spike scripts and recorded results" (spikes/ and prompts.md), then
+"docs(architecture): add architecture, implementation plan, risk register and traceability" (docs/ARCHITECTURE.md and prompts.md).
+Show me git log --oneline, present everything for my approval and stop.
+```

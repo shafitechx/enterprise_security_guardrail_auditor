@@ -1,0 +1,65 @@
+{
+  "input": "10_meta.tf",
+  "default": {
+    "resource": [
+      {
+        "\"aws_ebs_volume\"": {
+          "\"first\"": {
+            "encrypted": true,
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_ebs_volume\"": {
+          "\"second\"": {
+            "encrypted": false,
+            "size": 10,
+            "__comments__": [
+              {
+                "value": "comment inside"
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      }
+    ],
+    "__comments__": [
+      {
+        "value": "leading comment line 1"
+      }
+    ]
+  },
+  "with_meta": {
+    "resource": [
+      {
+        "\"aws_ebs_volume\"": {
+          "\"first\"": {
+            "encrypted": true,
+            "__is_block__": true
+          }
+        }
+      },
+      {
+        "\"aws_ebs_volume\"": {
+          "\"second\"": {
+            "encrypted": false,
+            "size": 10,
+            "__comments__": [
+              {
+                "value": "comment inside"
+              }
+            ],
+            "__is_block__": true
+          }
+        }
+      }
+    ],
+    "__comments__": [
+      {
+        "value": "leading comment line 1"
+      }
+    ]
+  }
+}
