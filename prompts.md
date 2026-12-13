@@ -89,3 +89,25 @@ Begin Phase 3. Implement the SQLAlchemy models, Pydantic v2 schemas, idempotent 
 
 Git: when the full suite passes, commit with the message "feat(api): add data model, seed data, control and policy API, and error catalogue". Show me git log --oneline.
 ```
+
+---
+
+## Prompt 7 — logged at 2026-12-13T19:04:27Z
+
+```text
+Implement the `attribute_match` evaluator exactly as specified in `docs/REQUIREMENTS.md` §8.1, with its typed parameter schema registered in the evaluator registry.
+
+First write one unit test per Appendix A row A1–A14, with the row ID in the test name, plus any additional edge cases the section requires. Then implement the evaluator so they pass.
+
+Evidence must use the allow-listed fields for this evaluator and pass through the global redaction pass. Add an assertion that no source text or secret value appears in results.
+
+Do not add behaviour the section does not specify; if something is unspecified, apply the conservative rule in `CLAUDE.md` and record it.
+
+Run the full suite and show the actual output.
+
+Git: make two commits once the full suite passes:
+1. `test(engine): add attribute_match tests for Appendix A rows A1–A14` (the test files and prompts.md).
+2. `feat(engine): implement attribute_match evaluator` (the implementation).
+
+Show me `git log --oneline` and `git status`.
+```
