@@ -517,6 +517,13 @@ Estimates are planning figures. Every phase ends with the full suite run and its
 | D53 | Global redaction (`app/engine/redaction.py`): keys matching `(?i)(password\|passwd\|secret\|token\|api_?key\|private_?key\|credential\|key)` are fully masked; AWS key IDs anywhere become `AKIA****************`; any string containing a private-key header → `********`; non-JSON values → `<non-literal>`; evidence strings are truncated at 128 chars, explanations at 600. Evaluator explanations never include observed values. The same name pattern drives `attribute_match` `observed_value` masking (D20, widened to `api_key`/`private_key`) | §8.4, §15 |
 | D54 | A14 is split by component. The `attribute_match` part (RDS PASS, evidence only `publicly_accessible`, password absent from results) is tested in `test_attribute_match.py::test_A14_*`. The "separate secret FAIL" part is tested with `secret_pattern` (A14 is also traced to `test_leakage.py`) | Appendix A row spans two evaluators |
 | D55 | `aggregation.aggregate_outcome` (§9) and `results.precedence` (§7.5) are implemented now as pure functions, because A10 needs NOT_APPLICABLE | Phase 4 |
+| D56 | `network_exposure` analyses `aws_security_group` only. **Every other type** in the control's `resource_types` (seeded: `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule`) gives one INCONCLUSIVE at its own address, "unsupported rule resource; not analysed". The runner's existence guard still applies first (`count = 0` → excluded; `for_each` → INCONCLUSIVE) | §8.2, N18, N19 |
+| D57 | Per-entry logic is a three-valued AND of the §8.2 conditions (protocol, ports, unrestricted CIDR): all true → FAIL; **any definitely false → PASS**, even if another condition is unknown (e.g. `udp` + `var` CIDR, or an unresolved protocol + only `10.0.0.0/8`); otherwise INCONCLUSIVE. A definitely-false condition proves the entry cannot expose the port, so this is not a guess | §8.2 "exposes when all hold" |
+| D58 | An invalid CIDR literal makes its entry INCONCLUSIVE **even when protocol or ports do not match** (literal reading of §8.2), unless the same entry FAILs through another, valid unrestricted CIDR (§7.5). The invalid literal is never echoed (evidence `cidr = null`) | §8.2, N16; conservative |
+| D59 | Ports must be native integers. Missing, unresolved, quoted (`"22"`, D14), non-integer or reversed (`from_port > to_port`) → condition unknown. For protocol `-1` the ports are ignored entirely (all ports) | §8.2; conservative |
+| D60 | Protocol: string → lower-case; integer → decimal string (`6` ≡ `"6"`); bool, float, missing or unresolved → unknown. A literal not in `protocols` (e.g. `udp`, `icmp`, `17`, `all`) → condition false → PASS, as §8.2 states | §8.2, N5–N7 |
+| D61 | `dynamic "ingress"` is an INCONCLUSIVE partial combined with the static entries by §7.5 (open static entry + dynamic → FAIL). `dynamic "egress"` is ignored. `ingress = var.x` or a non-empty attribute-form list → INCONCLUSIVE partial; `ingress = []` → no ingress | §8.2, §7.5, D16 |
+| D62 | Evidence is from the deciding entry (the first entry whose outcome equals the resource outcome): `{ingress_index, from_port, to_port, protocol, cidr}`. `protocol` is reported only when it matches the configured list; `cidr` only for a valid unrestricted CIDR. PASS results carry `{}` | §8.2 evidence allow-list |
 | D34 | §14 Q1–Q5: approval was given without answers, so the stated defaults apply. Q1 (Tagle Tag) stays open; Q3/Q4/Q5 accepted as written | Prompt 4 |
 
 ## 13. Traceability — Appendix A
@@ -660,3 +667,11 @@ Implemented: `app/engine/{results,aggregation,redaction,runner}.py` and `app/eng
 - Removing the global redaction pass from the runner failed 2 tests (AWS-key masking, truncation).
 
 Both mutations were reverted before the final run.
+
+## 20. Phase 4 record — `network_exposure`
+
+Test-first: `tests/unit/evaluators/test_network_exposure.py` (N1–N22 plus 64 edge-case tests; 86 in total) was written and run before the implementation. The first run gave 86 failures with `NotImplementedError: evaluator not implemented: network_exposure`. After implementation (`app/engine/evaluators/network_exposure.py`, registered in `REGISTRY`), all 86 passed.
+
+**Mutation checks** (both reverted):
+- Replacing the `ipaddress` prefix-length check with string comparison failed 3 tests: N17 `0.0.0.1/0`, `0::/0` and `::1/0`.
+- Letting INCONCLUSIVE dominate FAIL failed 3 tests: N14, open + dynamic, and the leakage test's expected outcomes.

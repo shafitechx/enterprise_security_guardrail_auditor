@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.engine.evaluators import attribute_match
+from app.engine.evaluators import attribute_match, network_exposure
 from app.schemas.evaluator_params import PARAMS_BY_EVALUATOR, StrictModel, safe_error_summary
 
 
@@ -28,6 +28,7 @@ class EvaluatorSpec:
 
 _IMPLEMENTED: dict[str, Callable[..., Any]] = {
     "attribute_match": attribute_match.evaluate,
+    "network_exposure": network_exposure.evaluate,
 }
 
 REGISTRY: Mapping[str, EvaluatorSpec] = MappingProxyType(
