@@ -753,3 +753,13 @@ Git: commit with the message "docs: fix slide overflow and add PDF export of pre
 ```text
 yes, push it
 ```
+
+---
+
+## Prompt 40 — logged at 2026-12-14T01:52:58Z
+
+```text
+docs/presentation.md shows raw <style scoped> tags as text when viewed on GitHub. Replace them with an equivalent that GitHub hides: define the styles once in a global Marp style directive inside an HTML comment (for example <!-- style: section.table-22 table { font-size: 22px; } ... -->), and mark each affected slide with a local class directive comment (<!-- _class: table-22 -->). Keep every slide's rendering identical. Also update the CI row on the Testing slide: GitHub Actions has now run and passed on main and on the v1.0.0 tag (link the Actions page); do not change any other facts. Re-export docs/presentation.pdf with Marp, check every page for cut-off content, and confirm docs/presentation.md shows no raw style text.
+
+Git: commit with the message "docs: hide Marp styling on GitHub and update CI status in deck", push to origin main (do not move or recreate the v1.0.0 tag), and report the GitHub Actions result.
+```

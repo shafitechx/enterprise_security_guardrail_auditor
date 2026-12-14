@@ -6,6 +6,14 @@ size: 16:9
 title: GuardRail — Enterprise Security Guardrail Auditor
 ---
 
+<!--
+style: |
+  section.table-22 table { font-size: 22px; }
+  section.table-21 table { font-size: 21px; }
+  section.table-19 table { font-size: 19px; }
+  section.text-23 { font-size: 23px; }
+-->
+
 <!-- Every figure in this deck comes from the repository: docs/REQUIREMENTS.md, docs/ARCHITECTURE.md,
 docs/APPENDIX_A_COVERAGE.md, docs/evidence/, prompts.md and git log. Nothing is estimated. -->
 
@@ -19,7 +27,7 @@ FastAPI · SQLAlchemy + SQLite · python-hcl2 8.2.0 · Pydantic v2 · Streamlit 
 
 ---
 
-<style scoped>table { font-size: 22px; }</style>
+<!-- _class: table-22 -->
 
 # Scope and non-goals
 
@@ -56,7 +64,7 @@ Engine (pure: no DB, no FastAPI, never logs its input):    ▼
 
 ---
 
-<style scoped>table { font-size: 19px; }</style>
+<!-- _class: table-19 -->
 
 # Parser and normaliser
 
@@ -73,7 +81,7 @@ Engine (pure: no DB, no FastAPI, never logs its input):    ▼
 
 ---
 
-<style scoped>table { font-size: 21px; }</style>
+<!-- _class: table-21 -->
 
 # The five evaluators
 
@@ -158,7 +166,7 @@ risk = 100 × Σ weight_used (controls with aggregate FAIL)
 
 ---
 
-<style scoped>table { font-size: 21px; }</style>
+<!-- _class: table-21 -->
 
 # Demo results: real numbers
 
@@ -174,7 +182,7 @@ Same scores, different meaning: `ambiguous.tf` and `secure.tf` both score 0, but
 
 ---
 
-<style scoped>table { font-size: 19px; }</style>
+<!-- _class: table-19 -->
 
 # Testing approach
 
@@ -186,11 +194,11 @@ Same scores, different meaning: `ambiguous.tf` and `secure.tf` both score 0, but
 | Contract, leakage, atomicity | parser contract tests pin every spike observation; leakage tests cover DB, API, snapshots, logs; FAIL without finding → rollback |
 | Mutation-style sensitivity checks | deliberately break the code, confirm a test fails, restore byte for byte |
 | Test count | recorded evidence run (`make test` → `docs/evidence/test-run.txt`): **1097 passed**, 0 failed, exit 0; current suite (after the D120 display fix): **1109 passed**, 0 failed |
-| CI | GitHub Actions **not run yet**: the workflow runs when the history is pushed, and nothing has been pushed |
+| CI | GitHub Actions `tests` workflow has run and **passed** on `main` and on the `v1.0.0` tag ([Actions page](https://github.com/shafitechx/enterprise_security_guardrail_auditor/actions)) |
 
 ---
 
-<style scoped>table { font-size: 19px; }</style>
+<!-- _class: table-19 -->
 
 # AI orchestration approach
 
@@ -249,7 +257,7 @@ Assessment completed: December 12, 2026
 
 ---
 
-<style scoped>section { font-size: 23px; }</style>
+<!-- _class: text-23 -->
 
 # Tagle Tag: profile summary
 
