@@ -214,6 +214,7 @@ Every form not listed as supported is either ignored (out of scope) or reported 
 - **Secrets:** scanning can produce false positives and cannot guarantee that every secret is detected.
 - **Risk score:** a weighted failure ratio, not a probability or certification. Read it together with the highest failed severity and the coverage.
 - **Access:** no authentication; local single-user demonstration only.
+- CloudFormation is not supported in this version (planned, see roadmap).
 
 ## Test fixtures contain only fake secrets
 

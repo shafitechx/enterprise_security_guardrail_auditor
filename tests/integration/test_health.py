@@ -7,7 +7,7 @@ def test_health_ok(client):
     body = r.json()
     assert body["status"] == "ok"
     assert body["python_hcl2"] == "8.2.0"
-    assert body["version"]
+    assert body["version"] == "1.0.0"  # matches the v1.0.0 release tag
 
 
 def test_openapi_docs_available(client):

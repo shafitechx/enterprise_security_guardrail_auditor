@@ -58,6 +58,7 @@ def test_charts_use_the_theme_tokens():
 def test_streamlit_theme_matches_the_tokens_and_keeps_the_loopback_binding():
     config = tomllib.loads((REPO_ROOT / ".streamlit" / "config.toml").read_text())
     assert config["server"]["address"] == "127.0.0.1"
+    assert config["client"]["toolbarMode"] == "minimal"  # no Deploy button in the local demo
     t = config["theme"]
     assert t["base"] == "light"
     assert (t["primaryColor"], t["backgroundColor"], t["secondaryBackgroundColor"], t["textColor"], t["borderColor"]) \
@@ -114,7 +115,7 @@ def test_outcome_pill_uses_readable_labels():
 
 
 def test_api_status_reports_connected_or_unreachable():
-    assert "API connected · v0.1.0" in ui.api_status_html({"status": "ok", "version": "0.1.0"})
+    assert "API connected · v1.0.0" in ui.api_status_html({"status": "ok", "version": "1.0.0"})
     assert "API unreachable" in ui.api_status_html(None)
     assert "API unreachable" in ui.api_status_html({"status": "degraded"})
 

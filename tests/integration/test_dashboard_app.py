@@ -348,7 +348,7 @@ def test_sidebar_has_workflow_navigation_api_status_and_glossary(api_url):
     assert nav.value == "Dashboard"  # the session value stays the plain page name
     sidebar_md = [str(m.value) for m in at.sidebar.markdown]
     assert any("GuardRail" in m for m in sidebar_md)
-    assert any("API connected · v0.1.0" in m for m in sidebar_md)
+    assert any("API connected · v1.0.0" in m for m in sidebar_md)
     assert "What do the outcomes mean?" in [e.label for e in at.sidebar.expander]
 
 

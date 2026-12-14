@@ -4,6 +4,10 @@ address = "127.0.0.1"
 port = 8501
 headless = true
 
+[client]
+# Hide the developer toolbar items, including the Deploy button (local demo, nothing to deploy).
+toolbarMode = "minimal"
+
 [browser]
 gatherUsageStats = false
 serverAddress = "127.0.0.1"

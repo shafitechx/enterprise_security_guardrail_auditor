@@ -7,7 +7,7 @@ from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "1.0.0"  # matches the v1.0.0 release tag
 NORMALIZER_SCHEMA_VERSION = "1"
 EVALUATOR_SCHEMA_VERSION = "1"
 

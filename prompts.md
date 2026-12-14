@@ -19,6 +19,8 @@ Rules:
 
 **Outcome:** Acknowledged. Recorded the start timestamp. Read `docs/REQUIREMENTS.md` v1.6.2 and produced `docs/ARCHITECTURE.md`, which holds the architecture, the Phase 0 spike plan, the work plan and risks. This is the approval gate; no application code was written.
 
+> **Correction (added 2026-12-14 at the candidate's request in Prompt 36; the entry above is unchanged):** checked against `git log` and the session transcript, the note above is incomplete. A first draft of `docs/ARCHITECTURE.md` was written at 2026-12-13T18:24:25Z in response to Prompt 1, but it was never committed. Prompt 1 produced no commit. The file was rewritten during Prompt 3 and first appears in git in `ec10198` ("docs(architecture): add architecture, implementation plan, risk register and traceability"). The first commit, `29dc84a` (Prompt 2), contains only `CLAUDE.md`, `docs/REQUIREMENTS.md` and `prompts.md`.
+
 ---
 
 ## Prompt 2 — received 2026-12-13 (logged at 2026-12-13T18:26:04Z)
@@ -709,3 +711,19 @@ Git: commit with the message "docs: add Tagle Tag to presentation". Show me git 
 ```
 
 > **Note (added at the candidate's request in Prompt 35):** Prompt 33 was sent with the template placeholder `<paste your actual Tag summary>` by mistake. Prompt 35 supplies the real Tagle Tag result. Prompt 33 is left unedited.
+
+---
+
+## Prompt 36 — logged at 2026-12-14T00:56:33Z
+
+```text
+Before the final audit, fix these and show evidence for each:
+1. Confirm .env.example is tracked (git ls-files .env.example). If it is missing, restore it per §12/§18.
+2. Set APP_VERSION to 1.0.0 so /health and the dashboard match the v1.0.0 tag; update any test that asserts the version.
+3. In README "Known limitations", add one line: CloudFormation is not supported in this version (planned, see roadmap).
+4. Set Streamlit client.toolbarMode = "minimal" in .streamlit/config.toml so the Deploy button is hidden.
+5. Check the Prompt 1 outcome note in prompts.md against git log. If it is inaccurate, append a dated correction note below it; do not rewrite the original entry.
+Run the full suite and show the actual output.
+
+Git: when the full suite passes, commit with the message "chore: pre-submission fixes (version, env example, docs, toolbar)". Show me git log --oneline.
+```
