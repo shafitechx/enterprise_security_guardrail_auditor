@@ -140,7 +140,25 @@ Streamlit may suggest installing `watchdog` for faster reloads while developing.
 
 ### Screenshots
 
-Screenshots are not included yet. They will be captured from the real running application during the demo step, and none will be mocked.
+Captured from the running application during the recorded demo run ([`docs/evidence/demo-run.md`](docs/evidence/demo-run.md)). Scan numbers match that record. None of them is mocked.
+
+| Screenshot | Screen | What it shows |
+|---|---|---|
+| [`01-api-docs.png`](docs/screenshots/01-api-docs.png) | API docs | FastAPI interactive docs listing the endpoints |
+| [`02-dashboard.png`](docs/screenshots/02-dashboard.png) | Dashboard | Summary cards and the latest scan (#7, `insecure.tf`): failed verdict, score 100, highest failed severity CRITICAL |
+| [`03-controls.png`](docs/screenshots/03-controls.png) | Controls | The ten seeded controls, with `TF-AWS-SG-SSH-OPEN` selected |
+| [`04-policies.png`](docs/screenshots/04-policies.png) | Policies | The three policies with their readiness, and the AWS-PRODUCTION edit form |
+| [`05-new-scan.png`](docs/screenshots/05-new-scan.png) | New Scan | Policy choice (10 ACTIVE controls, total weight 64), upload rules and the disabled Run button before a file is chosen |
+| [`06-results-insecure.png`](docs/screenshots/06-results-insecure.png) | Results, scan #4 | The `insecure.tf:4` secret finding, with only the masked value `AKIA****************` shown |
+| [`07-results-network-evidence.png`](docs/screenshots/07-results-network-evidence.png) | Results, scan #4 | The `aws_security_group.ssh_open` finding, with its ingress evidence (TCP 22 from `0.0.0.0/0`) |
+| [`08-score-explanation.png`](docs/screenshots/08-score-explanation.png) | Results, scan #4 | How the score is calculated: 100 × 64 ÷ 64, with the per-control breakdown |
+| [`09-results-ambiguous.png`](docs/screenshots/09-results-ambiguous.png) | Results, scan #5 | `ambiguous.tf`: amber incomplete-assessment verdict, 8 INCONCLUSIVE and 2 PASS, coverage 2 of 10 |
+| [`10-results-secure.png`](docs/screenshots/10-results-secure.png) | Results, scan #6 | `secure.tf`: all 10 applicable controls passed, score 0 |
+| [`11-history-snapshot.png`](docs/screenshots/11-history-snapshot.png) | History, scan #4 | Scan details and the controls as they were at scan time, compared with their current settings |
+
+![Dashboard](docs/screenshots/02-dashboard.png)
+
+![Incomplete assessment for ambiguous.tf](docs/screenshots/09-results-ambiguous.png)
 
 ## Supported and unsupported resource forms
 

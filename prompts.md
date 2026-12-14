@@ -606,3 +606,11 @@ Start the API and dashboard with the documented Makefile commands and run the de
 
 Git: only after the demo has been completed and the fresh full test suite passes, commit the evidence files with the message "docs(evidence): add end-to-end demo run and test evidence". Then wait for my screenshots.
 ```
+
+---
+
+## Prompt 27 — logged at 2026-12-13T23:58:08Z
+
+```text
+screenshots saved in docs/screenshots, check and commit them
+```
