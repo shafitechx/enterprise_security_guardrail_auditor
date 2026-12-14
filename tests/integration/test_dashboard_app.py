@@ -114,7 +114,8 @@ def test_dashboard_shows_latest_scan_gauge_badge_counts_coverage_and_explanation
     assert gauge["data"][0]["value"] == 100 and gauge["data"][0]["gauge"]["axis"]["range"] == [0, 100]
     assert "Highest failed severity: CRITICAL" in text
     assert "Risk score 100" in text
-    assert "Conclusive coverage 10 of 10 applicable controls conclusively assessed" in text
+    assert "Conclusive coverage 10 of 10" in text  # D120: the figure in the metric, its meaning in the caption
+    assert "Applicable controls conclusively assessed (PASS or FAIL)." in [c.value for c in at.caption]
     assert "Skipped controls (inactive or archived): 0" in text
     bars = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
     assert any(f["data"][0]["type"] == "bar" and f["data"][0]["x"] == [10, 0, 0, 0] for f in bars)
@@ -716,3 +717,19 @@ def test_create_control_can_be_cancelled(api_url):
     at = _open_create(open_page("Controls"))
     at.button(key="ctl-new-cancel").click().run()
     assert "New control" not in [s.value for s in at.subheader] and len(at.dataframe[0].value) == 10
+
+
+# ----------------------------------------------------------------------------- display fixes (D120)
+
+def test_coverage_metric_value_is_short_enough_not_to_be_cut_off(api_url, client):
+    sid = scan(client, "ambiguous.tf")
+    at = open_page("Results", scan_id=sid)
+    (metric,) = [m for m in at.metric if m.label == "Conclusive coverage"]
+    assert metric.value == "2 of 10"
+    assert "Applicable controls conclusively assessed (PASS or FAIL)." in [c.value for c in at.caption]
+
+
+def test_upload_box_uses_the_api_upload_limit_not_streamlits_200mb_default(api_url):
+    at = open_page("New Scan")
+    (uploader,) = at.get("file_uploader")
+    assert uploader.proto.max_upload_size_mb == 1  # API default MAX_UPLOAD_BYTES = 1 MiB

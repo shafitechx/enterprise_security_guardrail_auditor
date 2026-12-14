@@ -583,3 +583,25 @@ def parse_resource_types(text: str) -> list[str]:
     """'aws_s3_bucket, aws_s3_bucket_acl' → ['aws_s3_bucket', 'aws_s3_bucket_acl'] (order kept, duplicates kept so
     the API can report them)."""
     return [t.strip() for t in (text or "").replace("\n", ",").split(",") if t.strip()]
+
+
+# ----------------------------------------------------------------------------- display fixes (D120)
+
+def coverage_metric(summary: dict[str, Any]) -> tuple[str, str]:
+    """(short metric value, caption) for conclusive coverage. The API's full sentence does not fit a metric and was
+    cut off with an ellipsis; the figure goes in the metric and the meaning in the caption."""
+    cov = summary.get("coverage") or {}
+    conclusive, applicable = cov.get("conclusive"), cov.get("applicable")
+    if isinstance(conclusive, int) and isinstance(applicable, int) and applicable > 0:
+        return f"{conclusive} of {applicable}", "Applicable controls conclusively assessed (PASS or FAIL)."
+    return str(cov.get("display") or "N/A"), "No applicable control, so there is nothing to assess."
+
+
+def upload_limit_mb(settings: dict[str, Any] | None) -> int | None:
+    """Streamlit's uploader limit, in its MB (1024 × 1024 bytes), from the API's effective limit. Rounded up so the
+    dashboard never blocks a file the API would accept; the API still enforces the exact byte limit. None (Streamlit
+    default) when the API settings are unavailable."""
+    limit = (settings or {}).get("effective_max_upload_bytes")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        return None
+    return max(1, -(-limit // (1024 * 1024)))

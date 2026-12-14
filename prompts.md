@@ -614,3 +614,35 @@ Git: only after the demo has been completed and the fresh full test suite passes
 ```text
 screenshots saved in docs/screenshots, check and commit them
 ```
+
+---
+
+## Prompt 28 — logged at 2026-12-14T00:01:07Z
+
+```text
+yes fix the coverage truncation and upload label
+```
+
+---
+
+## Prompt 29 — logged at 2026-12-14T00:14:21Z
+
+```text
+02, 05, 09 and 10, these screens are still same
+```
+
+---
+
+## Prompt 30 — logged at 2026-12-14T00:25:45Z
+
+```text
+i have retake the screenshot check now
+```
+
+---
+
+## Prompt 31 — logged at 2026-12-14T00:27:50Z
+
+```text
+yes commit both
+```

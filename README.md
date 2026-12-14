@@ -60,7 +60,7 @@ flowchart LR
 
 - **Engine** (`app/engine/`): pure Python. It does no I/O and imports no database modules. Evaluators see only the normalised model, never raw parser output, and architecture tests enforce this.
 - **Persistence:** SQLite via SQLAlchemy. It stores scan metadata, SHA-256, byte size, redacted results, findings and the snapshot, but **never** the uploaded source.
-- **Details:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the data flow, normalised model, evaluator registry and parameter schemas, threat boundaries and the decision log (D1–D119).
+- **Details:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) covers the data flow, normalised model, evaluator registry and parameter schemas, threat boundaries and the decision log (D1–D120).
 
 ## Setup
 

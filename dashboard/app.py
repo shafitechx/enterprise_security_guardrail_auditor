@@ -86,8 +86,9 @@ def render_risk_panel(summary: dict[str, Any], key: str, explain: bool = True) -
         st.markdown(views.severity_badge_html(summary.get("highest_failed_severity"), inconclusive),
                     unsafe_allow_html=True)
         st.metric("Risk score", views.score_text(summary))
-        coverage = summary.get("coverage") or {}
-        st.metric("Conclusive coverage", coverage.get("display", "–"))
+        coverage_value, coverage_note = views.coverage_metric(summary)
+        st.metric("Conclusive coverage", coverage_value)
+        st.caption(coverage_note)
         st.caption(f"Skipped controls (inactive or archived): {summary.get('skipped_count', 0)}")
     st.markdown("**Control outcomes** (each control counted once)")
     st.plotly_chart(views.outcome_chart(summary.get("outcome_counts") or {}), key=f"outcomes-{key}",
@@ -391,7 +392,8 @@ def page_new_scan(api: ApiClient) -> None:
     st.subheader("2. Upload a Terraform file")
     settings = call(api.get_settings)
     st.caption(views.upload_rules(settings))
-    upload = st.file_uploader("Terraform file (.tf)", type=["tf"], key="scan-file")
+    upload = st.file_uploader("Terraform file (.tf)", type=["tf"], key="scan-file",
+                              max_upload_size=views.upload_limit_mb(settings))
 
     st.subheader("3. Run the assessment")
     if st.button("Run scan", type="primary", disabled=upload is None or not preview["can_scan"], key="scan-run"):

@@ -546,3 +546,21 @@ def test_shared_client_reuses_one_connection_pool_per_base_url():
     assert shared_client("http://127.0.0.1:65001") is a
     assert shared_client("http://127.0.0.1:65002") is not a
     assert a.base_url == "http://127.0.0.1:65001"
+
+
+
+# ----------------------------------------------------------------------------- display fixes (D120)
+
+def test_coverage_metric_short_value_and_caption():
+    assert views.coverage_metric({"coverage": {"conclusive": 2, "applicable": 10, "display": "long"}}) == (
+        "2 of 10", "Applicable controls conclusively assessed (PASS or FAIL).")
+    value, note = views.coverage_metric({"coverage": {"conclusive": 0, "applicable": 0, "display": "N/A"}})
+    assert value == "N/A" and "nothing to assess" in note
+    assert views.coverage_metric({})[0] == "N/A"
+
+
+@pytest.mark.parametrize(("limit", "mb"), [(1048576, 1), (1, 1), (1048577, 2), (5 * 1048576, 5), (None, None),
+                                           (0, None), (-5, None), ("1048576", None), (True, None)])
+def test_upload_limit_mb_rounds_up_so_the_api_stays_the_authority(limit, mb):
+    assert views.upload_limit_mb({"effective_max_upload_bytes": limit}) == mb
+    assert views.upload_limit_mb(None) is None
