@@ -745,3 +745,11 @@ The deck overflows when rendered: with Marp at 16:9, 11 of 14 slides are cut off
 
 Git: commit with the message "docs: fix slide overflow and add PDF export of presentation". Show me git log --oneline.
 ```
+
+---
+
+## Prompt 39 — logged at 2026-12-14T01:29:07Z
+
+```text
+yes, push it
+```
