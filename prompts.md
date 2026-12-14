@@ -727,3 +727,21 @@ Run the full suite and show the actual output.
 
 Git: when the full suite passes, commit with the message "chore: pre-submission fixes (version, env example, docs, toolbar)". Show me git log --oneline.
 ```
+
+---
+
+## Prompt 37 — logged at 2026-12-14T01:01:08Z
+
+```text
+yes, run the final audit and then ask me to push
+```
+
+---
+
+## Prompt 38 — logged at 2026-12-14T01:16:49Z
+
+```text
+The deck overflows when rendered: with Marp at 16:9, 11 of 14 slides are cut off at the bottom (e.g. slide 9 loses the secure.tf row). Rework docs/presentation.md so no slide overflows: split dense slides (at most about 6 bullets, or one table, per slide), keep every fact unchanged, stay at 20 slides or fewer, and use a scoped smaller font only where a table needs it. Split the Tagle Tag slide into two slides (Tag and scores; then the profile summary) without changing its text. Render the deck to docs/presentation.pdf with npx @marp-team/marp-cli and check every page for cut-off content; report the page count. If the PDF export cannot run on this machine, say so and skip only the PDF.
+
+Git: commit with the message "docs: fix slide overflow and add PDF export of presentation". Show me git log --oneline.
+```
