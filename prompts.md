@@ -646,3 +646,13 @@ i have retake the screenshot check now
 ```text
 yes commit both
 ```
+
+---
+
+## Prompt 32 — logged at 2026-12-14T00:28:29Z
+
+```text
+Create the AI-generated presentation as docs/presentation.md in Marp-compatible Markdown (10–14 slides), using only verified facts from the repository, docs/evidence/, docs/ARCHITECTURE.md and git log. Cover: problem; scope and non-goals; architecture; parser and normaliser; the five evaluators; four outcomes and why INCONCLUSIVE matters; findings and evidence redaction; the weighted risk formula with highest failed severity; demo results with real numbers; testing approach (Appendix A decision table, golden files, test count, test-first commits); AI orchestration approach (spec-first, approval gates, step-by-step commits, prompts.md statistics: number of prompts, bug-fix prompts, elapsed time); limitations; AI transparency statement; future roadmap. Add a slide titled "Tagle Tag" with a placeholder I will fill with my actual result, and a cleanup statement: "No cloud resources or accounts were created for this project." Do not claim compliance certification.
+
+Git: commit with the message "docs: add presentation deck". Then wait for my Tagle Tag.
+```
