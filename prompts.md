@@ -656,3 +656,56 @@ Create the AI-generated presentation as docs/presentation.md in Marp-compatible 
 
 Git: commit with the message "docs: add presentation deck". Then wait for my Tagle Tag.
 ```
+
+---
+
+## Prompt 33 — logged at 2026-12-14T00:32:57Z
+
+```text
+My Tagle Tag summary is: <paste your actual Tag summary>. Put it on the Tagle Tag slide.
+
+Git: commit with the message "docs: add Tagle Tag to presentation". Show me git log --oneline.
+```
+
+---
+
+## Prompt 34 — logged at 2026-12-14T00:33:39Z
+
+```text
+Perform the final audit. For every item in the §21 acceptance checklist, report PASS, FAIL or NOT DONE with the evidence path, test name or log reference. Run the full test suite one final time and show the actual output. Check: git status is clean; no .env, *.db or uploads are tracked; a secret scan of the full repository history; every step's commit is present in git log and matches the prompts in prompts.md. Verify prompts.md: start timestamp present, every prompt I sent is logged verbatim and in order, nothing invented. Do not push if any P0 item is unverified; list what is missing instead.
+
+Git, only if every P0 item is PASS:
+1. Commit the final prompts.md update with the message "docs: finalise prompt audit log".
+2. Create an annotated tag: git tag -a v1.0.0 -m "GuardRail v1.0.0 — challenge submission".
+3. Run git fetch origin and check whether origin/main already has commits (for example a README or licence created on GitHub). If it is empty, run git push -u origin main followed by git push origin v1.0.0. If it is not empty, do not force-push: show me what is on origin/main and wait for my decision.
+4. After pushing, check the GitHub Actions run for the tests workflow and report its actual result and URL. Do not claim CI passed until the result is available.
+Report the repository URL, the final git log --oneline, and the final Elapsed Time from the recorded start timestamp.
+```
+
+---
+
+## Prompt 35 — logged at 2026-12-14T00:54:07Z
+
+```text
+My Tagle Tag result is below. Replace the placeholder on the Tagle Tag slide in docs/presentation.md with it, copying the text exactly (do not reword the summary). Keep it to one slide. Then add a short note in prompts.md that Prompt 33 was sent with the template placeholder by mistake and this prompt supplies the real result; do not edit Prompt 33.
+
+Tag: The Architect (with a Navigator edge · AI Ready)
+"You master what others skim -- depth is your edge"
+Current stage: AI Operator
+Dimensions: Growth Mindset 80 · Autonomy 86 · Competence 90 · Relatedness 79 · Innovation Readiness 85
+Assessment completed: December 12, 2026
+
+Profile Summary:
+Shafi, you operate with a rare level of technical agency. You don't just 'use' AI; you architect it. Your transition from one-off prompting to building multi-layered, MCP-connected pipelines shows you understand that the value of AI lies in the system, not the chat window. You treat AI as a modular toolset, and your refusal to let it handle final sign-offs or sensitive data proves you prioritize system integrity over the convenience of automation.
+
+Your biggest strength is your refusal to accept 'black box' behavior. When you hit a wall—like the unpredictability of AI-generated test cases—you don't just walk away; you define structural invariants and codify them into a resource for your team. You are a builder who treats feedback as a diagnostic tool, and you have successfully positioned yourself as a knowledge hub for your peers. You aren't just keeping up; you are actively shaping how your environment interacts with these tools.
+
+Strengths:
+- Systems-thinking approach
+- Empirical verification
+- Collaborative knowledge sharing
+
+Git: commit with the message "docs: add Tagle Tag to presentation". Show me git log --oneline.
+```
+
+> **Note (added at the candidate's request in Prompt 35):** Prompt 33 was sent with the template placeholder `<paste your actual Tag summary>` by mistake. Prompt 35 supplies the real Tagle Tag result. Prompt 33 is left unedited.

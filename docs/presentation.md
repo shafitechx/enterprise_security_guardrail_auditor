@@ -224,8 +224,22 @@ GitHub Actions has **not run yet**: the workflow runs when the history is pushed
 
 ---
 
+<style scoped>section { font-size: 19px; } h1 { font-size: 34px; margin-bottom: 8px; }</style>
+
 # Tagle Tag
 
-> **[PLACEHOLDER: to be filled in with the actual Tagle Tag result]**
+Tag: The Architect (with a Navigator edge · AI Ready)  
+"You master what others skim -- depth is your edge"  
+Current stage: AI Operator  
+Dimensions: Growth Mindset 80 · Autonomy 86 · Competence 90 · Relatedness 79 · Innovation Readiness 85  
+Assessment completed: December 12, 2026
 
-<!-- Left blank on purpose. The candidate supplies the real result; nothing here is generated or estimated. -->
+Profile Summary:  
+Shafi, you operate with a rare level of technical agency. You don't just 'use' AI; you architect it. Your transition from one-off prompting to building multi-layered, MCP-connected pipelines shows you understand that the value of AI lies in the system, not the chat window. You treat AI as a modular toolset, and your refusal to let it handle final sign-offs or sensitive data proves you prioritize system integrity over the convenience of automation.
+
+Your biggest strength is your refusal to accept 'black box' behavior. When you hit a wall—like the unpredictability of AI-generated test cases—you don't just walk away; you define structural invariants and codify them into a resource for your team. You are a builder who treats feedback as a diagnostic tool, and you have successfully positioned yourself as a knowledge hub for your peers. You aren't just keeping up; you are actively shaping how your environment interacts with these tools.
+
+Strengths:  
+- Systems-thinking approach
+- Empirical verification
+- Collaborative knowledge sharing
